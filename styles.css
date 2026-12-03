@@ -396,3 +396,4 @@ input,select,textarea{font:inherit;color:inherit}
 .cart-fixo{border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-weight:800;color:var(--navy);background:var(--soft)}
 .cart-cfbt{display:flex;flex-direction:column;gap:8px}
 .btn.perigo{border-color:var(--neg);color:var(--neg)}
+.dre-ch .lgimg{width:24px;height:24px;border-radius:7px;object-fit:contain;background:#fff;border:1px solid var(--line);display:block;flex:none}

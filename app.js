@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '14';
+const APP_VERSAO = '15';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -1190,7 +1190,7 @@ function folhaFiltros(D) {
     const chip = (attr, on, ic, t) => `<button type="button" class="dre-ch" ${attr} aria-pressed="${on}">${ic}${esc(t)}</button>`;
     corpo.innerHTML = `<span class="rot">Origem</span>
       <div class="seg dre-seg4" role="group" aria-label="Origem">${ORIG_DRE.map(([k, t]) => `<button type="button" data-fo="${k}" aria-pressed="${E.o === k}">${t}</button>`).join('')}</div>
-      ${E.o !== 'din' ? `<span class="rot">Banco</span><div class="dre-chs">${op.bancos.map(b => chip(`data-fb="${esc(b)}"`, E.b.includes(b), `<span class="lg" style="background:${COR_BANCO[b] || 'var(--navy)'}">${esc(b.slice(0, 2).toUpperCase())}</span>`, b)).join('') || '<span class="mini">Nenhum banco.</span>'}</div>` : ''}
+      ${E.o !== 'din' ? `<span class="rot">Banco</span><div class="dre-chs">${op.bancos.map(b => chip(`data-fb="${esc(b)}"`, E.b.includes(b), (D.logos && /^data:image\//.test(D.logos[b] || '') ? `<img class="lgimg" src="${D.logos[b]}" alt="">` : `<span class="lg" style="background:${COR_BANCO[b] || 'var(--navy)'}">${esc(b.slice(0, 2).toUpperCase())}</span>`), b)).join('') || '<span class="mini">Nenhum banco.</span>'}</div>` : ''}
       ${E.o === 'tudo' || E.o === 'fat' ? `<span class="rot">Responsável pelo cartão</span><div class="dre-chs">${op.pessoas.map((r, i) => chip(`data-fr="${esc(r)}"`, E.r.includes(r), `<span class="av" style="background:${r ? COR_PESSOA[i % COR_PESSOA.length] : 'var(--muted)'}">${esc((r || '?')[0].toUpperCase())}</span>`, r || 'Sem responsável')).join('') || '<span class="mini">Nenhum responsável.</span>'}</div>
         ${E.o === 'tudo' && E.r.length ? '<span class="mini">Com responsável escolhido, só entram faturas de cartão.</span>' : ''}`
         : `<div class="faixa" role="note"><span>${E.o === 'ext' ? 'Extrato bancário não tem responsável pelo cartão: esse filtro some.' : 'Dinheiro em espécie (Carteira): recebimentos e gastos do app pagos em “Dinheiro”. Não tem banco nem responsável: esses filtros somem.'}</span></div>`}
