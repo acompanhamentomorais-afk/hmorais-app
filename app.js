@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '13';
+const APP_VERSAO = '14';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -256,7 +256,7 @@ function pedirLogin() { if (!ST.dados) telaLogin(); else { renovarLogin(); pinta
 async function sairDeVez(msg) {
   ST.sessao = null; ST.dados = null; ST.dre = null; ST.recusados = []; ST.erroLogin = msg || ''; R = null; DV.per = ''; Object.keys(DREC).forEach(k => delete DREC[k]);
   try { if (gis) google.accounts.id.disableAutoSelect(); } catch (e) { }
-  await Promise.all([BD.del('sessao'), BD.del('dados'), BD.del('recusados'), BD.del('rascunho'), BD.del('dre')]);
+  await Promise.all([BD.del('sessao'), BD.del('dados'), BD.del('recusados'), BD.del('rascunho'), BD.del('dre'), BD.del('drefiltro')]);
   tela();
 }
 function telaLogin() {
@@ -299,12 +299,13 @@ function tela() {
   if (ST.aba === 'pers' && !temPersonal()) ST.aba = 'lista';
   if (ST.aba === 'rel' && !(temRelatorios() || temRdv())) ST.aba = 'lista';
   if (ST.aba === 'dre' && !temDre()) ST.aba = 'lista';
+  if (ST.aba === 'cart' && !temCarteira()) ST.aba = 'lista';
   if (!temDre() && ST.dre) { ST.dre = null; DV.per = ''; Object.keys(DREC).forEach(k => delete DREC[k]); guardar('dre'); }   // perdeu o acesso: o DRE sai do celular
   document.querySelectorAll('.abas [data-aba]').forEach(b => b.setAttribute('aria-current', b.dataset.aba === ST.aba ? 'page' : 'false'));
   const mais = $('#abaMais'); if (mais) mais.setAttribute('aria-current', ABAS_MAIS.includes(ST.aba) ? 'page' : 'false');
-  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : 'Conta';
+  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : ST.aba === 'cart' ? 'Carteira' : 'Conta';
   $('#quem').textContent = ST.dados.usuario ? ST.dados.usuario.nome : '';
-  if (ST.aba === 'novo') telaNovo(); else if (ST.aba === 'lista') telaLista(); else if (ST.aba === 'pers') telaPers(); else if (ST.aba === 'rel') telaRel(); else if (ST.aba === 'dre') telaDre(); else telaConta();
+  if (ST.aba === 'novo') telaNovo(); else if (ST.aba === 'lista') telaLista(); else if (ST.aba === 'pers') telaPers(); else if (ST.aba === 'rel') telaRel(); else if (ST.aba === 'dre') telaDre(); else if (ST.aba === 'cart') telaCarteira(); else telaConta();
 }
 const faixaTeste = () => ST.dados.modoTeste ? '<div class="faixa" role="note"><span><b>Modo teste.</b> O que for lançado aqui fica no app e no painel, mas ainda não entra na conciliação nem na DRE.</span></div>' : '';
 
@@ -960,13 +961,14 @@ function telaConta() {
 
 /* ================================================================== */
 /* Menu "Mais": RDV, DRE, Personal e Conta (janela que sobe)            */
-const ABAS_MAIS = ['rel', 'dre', 'pers', 'conta'];
+const ABAS_MAIS = ['rel', 'dre', 'cart', 'pers', 'conta'];
 const temDre = () => ehAdmin();
 const IC_MAIS = {
   rel: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
   dre: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   pers: '<path d="M3 10v4M6 8v8M18 8v8M21 10v4M6 12h12"/>',
-  conta: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'
+  conta: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
+  cart: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.3"/>'
 };
 const milCurto = c => { const v = c / 100, a = Math.abs(v); return a >= 1000 ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : v.toLocaleString('pt-BR', { maximumFractionDigits: 0 }); };
 /** O que aparece no "Mais" para esta pessoa, com um número de cada. */
@@ -981,6 +983,7 @@ function itensMais() {
     if (D && D.totais) { const r = totalPer(D.totais, D.per); s = (r.rec - r.desp >= 0 ? '+' : '−') + ' R$ ' + milCurto(Math.abs(r.rec - r.desp)); }
     out.push({ aba: 'dre', t: 'DRE', s, cor: 'c2' });
   }
+  if (temCarteira()) { const c = ST.dados.carteira.saldo; out.push({ aba: 'cart', t: 'Carteira', s: 'R$ ' + (c < 0 ? '−' : '') + milCurto(Math.abs(c)) + ' na mão', cor: 'c5' }); }
   if (temPersonal()) {
     let n = 0; try { const P = vista().pers; n = P.locais.filter(l => l.ativo).reduce((a, l) => a + resumoLocal(P, l.id).saldo, 0); } catch (e) { }
     out.push({ aba: 'pers', t: 'Personal', s: plural(n, 'aula', 'aulas'), cor: 'c3' });
@@ -999,6 +1002,120 @@ function irAba(aba) {
   if (aba === 'rel') RL.tela = null;
   if (aba === 'dre') { DV.plano = null; if (ST.dre && ST.online && Date.now() - (DV.buscadoEm || 0) > 5 * 60e3) carregarDre(DV.per || ST.dre.per); }
   ST.aba = aba; fecharFolha(true); tela(); $('#corpo').scrollTop = 0;
+}
+
+/* ================================================================== */
+/* Carteira: dinheiro em espécie (administradores)                      */
+/* Recebimentos lançados aqui; gastos do app pagos em "Dinheiro" entram sozinhos (a partir de dez/2026). Precisa de internet para gravar. */
+const CV = { mes: '' };
+const temCarteira = () => ehAdmin() && !!(ST.dados && ST.dados.carteira);
+const sinalCart = m => (m.tipo === 'app' || m.tipo === 'ajuste_saida') ? -1 : 1;
+const ICCART = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.3"/></svg>';
+function telaCarteira() {
+  const C = ST.dados.carteira, hoje = hojeISO(), mesH = hoje.slice(0, 7), ini = C.desde.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(CV.mes) || CV.mes > mesH || CV.mes < ini) CV.mes = mesH;
+  const ano = CV.mes.slice(0, 4), anos = []; for (let a = +ini.slice(0, 4); a <= +mesH.slice(0, 4); a++) anos.push(String(a));
+  const doMes = C.movs.filter(m => m.data.slice(0, 7) === CV.mes), confMes = C.conferencias.filter(c => c.data.slice(0, 7) === CV.mes);
+  const entrou = doMes.filter(m => sinalCart(m) > 0 && m.tipo !== 'inicial').reduce((a, m) => a + m.valor, 0), saiu = doMes.filter(m => sinalCart(m) < 0).reduce((a, m) => a + m.valor, 0);
+  const uc = C.conferencias[0], difUc = uc ? uc.valor - uc.saldoApp : 0;
+  const itens = doMes.map(m => ({ m, data: m.data, ord: 1 })).concat(confMes.map(c => ({ c, data: c.data, ord: 0 }))).sort((a, b) => a.data < b.data ? 1 : a.data > b.data ? -1 : a.ord - b.ord);
+  const dias = []; itens.forEach(x => { const u = dias[dias.length - 1]; if (u && u.data === x.data) u.l.push(x); else dias.push({ data: x.data, l: [x] }); });
+  const linha = x => { if (x.c) { const c = x.c, d = c.valor - c.saldoApp;
+      return `<div class="cart-mov conf"><span><b>Conferência</b><small>Contei ${brl(c.valor)} · ${d ? (d < 0 ? 'faltavam ' : 'sobravam ') + brl(Math.abs(d)) : 'batia certinho ✓'}${c.obs ? ' · ' + esc(c.obs) : ''}</small></span><span class="v">${brl(c.valor)}</span></div>`; }
+    const m = x.m, s = sinalCart(m), tag = m.tipo === 'app' ? '<span class="tg tg-app">do app</span>' : m.tipo === 'inicial' ? '<span class="tg">saldo inicial</span>' : m.tipo !== 'entrada' ? '<span class="tg">ajuste</span>' : '';
+    const sub = m.tipo === 'app' ? `Lançado no app · ${esc(m.plano)}${m.quem ? ' · ' + esc(m.quem) : ''}` : m.tipo === 'inicial' ? 'Não entra no DRE' : m.tipo === 'entrada' ? `Recebi em dinheiro · ${esc(m.plano)}${m.deQuem ? ' · de ' + esc(m.deQuem) : ''}` : `Diferença na conferência · ${esc(m.plano)}`;
+    return `<button type="button" class="cart-mov" data-cmov="${esc(m.id)}"><span><b>${esc(m.desc)}</b>${tag}<small>${sub}</small></span><span class="v ${m.tipo === 'inicial' ? '' : s > 0 ? 'e' : 's'}">${s > 0 ? '+' : '−'} ${brl(m.valor)}</span></button>`; };
+  $('#corpo').innerHTML = `
+  ${!ST.online ? '<div class="faixa" role="note"><span><b>Sem internet.</b> Só consulta: lançar e conferir precisam de conexão.</span></div>' : ''}
+  <div class="rdv-anos" role="group" aria-label="Ano">${anos.map(a => `<button type="button" class="chip" data-cano="${a}" aria-pressed="${a === ano}">${a}</button>`).join('')}</div>
+  <div class="rdv-meses" role="group" aria-label="Mês">${MESC.map((n, i) => { const m = ano + '-' + String(i + 1).padStart(2, '0'); return `<button type="button" data-cmes="${m}" aria-pressed="${m === CV.mes}" ${m > mesH || m < ini ? 'disabled' : ''}>${n}</button>`; }).join('')}</div>
+  <div class="cart-saldo"><small>Saldo na carteira</small><span class="v">${C.saldo < 0 ? '−' : ''}${brl(Math.abs(C.saldo))}</span>
+    <div class="lin"><div><small>Entrou em ${MESC[+CV.mes.slice(5) - 1].toLowerCase()}</small><b class="e">+ ${brl(entrou)}</b></div><div><small>Saiu em ${MESC[+CV.mes.slice(5) - 1].toLowerCase()}</small><b class="s">− ${brl(saiu)}</b></div></div>
+    <span class="conf">${uc ? `Última conferência: ${ddmm(uc.data)} · ${difUc ? (difUc < 0 ? 'faltavam ' : 'sobravam ') + brl(Math.abs(difUc)) : 'batia certinho ✓'}` : 'Nenhuma conferência ainda'}</span></div>
+  <div class="cart-acoes"><button type="button" class="btn pri verde" id="cRecebi" ${ST.online ? '' : 'disabled'}>+ Recebi em dinheiro</button><button type="button" class="btn sec" id="cConferir" ${ST.online ? '' : 'disabled'}>Conferir saldo</button></div>
+  ${dias.length ? dias.map(d => `<p class="cart-dia">${d.data === hoje ? 'Hoje' : ddmm(d.data)}</p><div class="cartao cart-lista">${d.l.map(linha).join('')}</div>`).join('')
+    : `<div class="vazio">Nenhum movimento em ${esc(nomeMes(CV.mes).toLowerCase())}.${CV.mes === mesH ? '<br>Gastos lançados no app com a forma “Dinheiro” aparecem aqui sozinhos.' : ''}</div>`}
+  <p class="mini" style="text-align:center">Começa em ${ddmmaaaa(C.desde)}. Recebimentos e gastos em dinheiro entram no DRE (origem “Dinheiro”).</p>`;
+  document.querySelectorAll('[data-cano]').forEach(b => b.onclick = () => { let m = b.dataset.cano + CV.mes.slice(4); if (m > mesH) m = mesH; if (m < ini) m = ini; CV.mes = m; tela(); });
+  document.querySelectorAll('[data-cmes]').forEach(b => b.onclick = () => { CV.mes = b.dataset.cmes; tela(); });
+  $('#cRecebi').onclick = () => folhaRecebiCart();
+  $('#cConferir').onclick = () => folhaConferirCart();
+  document.querySelectorAll('[data-cmov]').forEach(b => b.onclick = () => { const m = C.movs.find(x => x.id === b.dataset.cmov); if (!m) return;
+    if (m.tipo === 'app') { const f = abrirFolha(`<div class="folha-cab"><h3>${esc(m.desc)}<span class="mini">${ddmmaaaa(m.data)}</span></h3></div><div class="folha-corpo det">
+        <span class="mini">${esc(m.plano)} · <b style="color:var(--navy)">${brl(m.valor)}</b>${m.quem ? ' · ' + esc(m.quem) : ''}</span>
+        <div class="faixa" role="note"><span>Gasto lançado no app com a forma <b>Dinheiro</b>. Para mudar, edite o lançamento em Lançamentos.</span></div>
+        <button type="button" class="btn pri" id="cIrLanc">Abrir Lançamentos</button></div>`); f.querySelector('#cIrLanc').onclick = () => irAba('lista'); return; }
+    folhaRecebiCart(m); });
+}
+/** Envia uma gravação da Carteira e atualiza a tela. */
+async function enviarCart(dados, botao, erroEl, msg) {
+  const erro = t => { if (erroEl) erroEl.textContent = t; else aviso(t, true); };
+  if (!ST.online) return erro('Sem internet: a Carteira precisa de conexão para gravar.');
+  if (!tokenValido()) { fecharFolha(true); return folhaLogin(); }
+  const txt = botao ? botao.textContent : ''; if (botao) { botao.disabled = true; botao.textContent = 'Salvando…'; } erro('');
+  try { const r = await api('carteira_salvar', dados); ST.dados.carteira = r.carteira; await guardar('dados'); fecharFolha(); aviso(msg); tela(); }
+  catch (e) {
+    if (e.conflito) { fecharFolha(); aviso(e.message, true); atualizar(true); return; }
+    erro(e.login ? 'Entre de novo para salvar.' : e.message); if (botao) { botao.disabled = false; botao.textContent = txt; }
+  }
+}
+/** "Recebi em dinheiro" (novo) ou editar um movimento da Carteira (recebimento, ajuste ou saldo inicial). */
+function folhaRecebiCart(m, E) {
+  const C = ST.dados.carteira, hoje = hojeISO(), lado = !m || m.tipo === 'entrada' || m.tipo === 'ajuste_entrada' ? 'rec' : m.tipo === 'ajuste_saida' ? 'desp' : '';
+  E = E || { valor: m ? m.valor : 0, data: m ? m.data : hoje, deQuem: m ? m.deQuem : '', desc: m ? m.desc : '', planoId: m ? m.planoId : '', obs: m ? m.obs : '', envio: uuid(), apagar: false, erro: '' };
+  const pls = planos().filter(p => p.ativo !== false && (lado === 'rec' ? p.tipo !== 'despesa' : p.tipo !== 'receita')).map(p => ({ v: p.id, t: p.nome })).sort((a, b) => a.t.localeCompare(b.t, 'pt-BR'));
+  const nomePl = id => (pls.find(p => p.v === id) || {}).t || '';
+  const titulo = !m ? 'Recebi em dinheiro' : m.tipo === 'inicial' ? 'Saldo inicial' : m.tipo === 'entrada' ? 'Recebimento em dinheiro' : 'Ajuste da conferência';
+  const f = abrirFolha(`<div class="folha-cab"><h3>${titulo}</h3></div><div class="folha-corpo det cart-folha">
+    <div class="campo"><label class="rot" for="cValor">Valor</label><input class="busca cart-valor" id="cValor" inputmode="numeric" value="${brl(E.valor)}"></div>
+    <div class="cart-g2"><div class="campo"><label class="rot" for="cData">Data</label><input class="busca" id="cData" type="date" min="${C.desde}" max="${hoje}" value="${E.data}"></div>
+      <div class="campo"><label class="rot" for="cQuem">De quem</label><input class="busca" id="cQuem" maxlength="80" value="${esc(E.deQuem)}" placeholder="Opcional" autocomplete="off"></div></div>
+    <div class="campo"><label class="rot" for="cDesc">Descrição</label><input class="busca" id="cDesc" maxlength="120" value="${esc(E.desc)}" placeholder="Ex.: Aluguel garagem – dezembro" autocomplete="off"></div>
+    ${lado ? `<div class="campo"><span class="rot">Plano de ${lado === 'rec' ? 'receita' : 'despesa'}</span><button type="button" class="sel" id="cPlano"><span class="${E.planoId ? '' : 'vazio'}">${esc(nomePl(E.planoId) || 'Escolher plano de contas')}</span>${CHEV}</button></div>` : '<span class="mini">O saldo inicial não entra no DRE.</span>'}
+    <div class="campo"><label class="rot" for="cObs">Observação</label><input class="busca" id="cObs" maxlength="300" value="${esc(E.obs)}" placeholder="Opcional" autocomplete="off"></div>
+    <span class="mini" id="cErro" role="alert" style="color:var(--neg);font-weight:700">${esc(E.erro)}</span>
+    <button type="button" class="btn pri verde" id="cOk" ${ST.online ? '' : 'disabled'}>${m ? 'Salvar alteração' : 'Guardar recebimento'}</button>
+    ${m ? `<button type="button" class="btn sec" id="cDel" ${ST.online ? '' : 'disabled'}>${E.apagar ? 'Toque de novo para excluir' : 'Excluir'}</button>` : ''}</div>`);
+  const le = () => { E.data = f.querySelector('#cData').value; E.deQuem = f.querySelector('#cQuem').value; E.desc = f.querySelector('#cDesc').value; E.obs = f.querySelector('#cObs').value; };
+  dinheiro(f.querySelector('#cValor'), c => { E.valor = c; });
+  const pb = f.querySelector('#cPlano'); if (pb) pb.onclick = async () => { le(); const v = await escolher('Plano de ' + (lado === 'rec' ? 'receita' : 'despesa'), pls, E.planoId); if (v) E.planoId = v; E.erro = ''; folhaRecebiCart(m, E); };
+  const erroEl = f.querySelector('#cErro');
+  f.querySelector('#cOk').onclick = () => { le();
+    if (!(E.valor > 0)) return erroEl.textContent = 'Informe o valor.';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(E.data) || E.data < C.desde || E.data > hoje) return erroEl.textContent = 'A data precisa ser entre ' + ddmmaaaa(C.desde) + ' e hoje.';
+    if (!E.desc.trim()) return erroEl.textContent = 'Informe a descrição.';
+    if (lado && !E.planoId) return erroEl.textContent = 'Escolha o plano de contas.';
+    const base = { data: E.data, valor: E.valor, desc: E.desc, deQuem: E.deQuem, planoId: E.planoId, obs: E.obs };
+    enviarCart(m ? Object.assign({ op: 'editar', id: m.id, versao: m.versao }, base) : Object.assign({ op: 'novo', envio: E.envio }, base), f.querySelector('#cOk'), erroEl, m ? 'Alteração guardada' : 'Recebimento guardado');
+  };
+  const del = f.querySelector('#cDel'); if (del) del.onclick = () => { if (!E.apagar) { E.apagar = true; del.textContent = 'Toque de novo para excluir'; del.classList.add('perigo'); return; }
+    enviarCart({ op: 'excluir', id: m.id, versao: m.versao }, del, erroEl, 'Movimento excluído'); };
+}
+/** Conferir saldo: conta o dinheiro; se não bater, lança a diferença, usa como saldo inicial ou só anota. */
+function folhaConferirCart(E) {
+  const C = ST.dados.carteira; E = E || { contado: C.saldo, envio: uuid() };
+  const f = abrirFolha(`<div class="folha-cab"><h3>Conferir saldo</h3></div><div class="folha-corpo det cart-folha">
+    <span class="mini">Conte o dinheiro e informe quanto tem na carteira agora.</span>
+    <div class="campo"><span class="rot">Saldo pelo app</span><div class="cart-fixo">${C.saldo < 0 ? '−' : ''}${brl(Math.abs(C.saldo))}</div></div>
+    <div class="campo"><label class="rot" for="cfVal">Contei na mão</label><input class="busca cart-valor navy" id="cfVal" inputmode="numeric" value="${brl(E.contado)}"></div>
+    <div id="cfDif"></div><span class="mini" id="cfErro" role="alert" style="color:var(--neg);font-weight:700"></span><div class="cart-cfbt" id="cfBt"></div></div>`);
+  const erroEl = f.querySelector('#cfErro');
+  const pinta = () => { const d = E.contado - C.saldo, box = f.querySelector('#cfDif'), bt = f.querySelector('#cfBt'), dis = ST.online ? '' : 'disabled';
+    box.className = d ? 'resto neg' : 'resto ok'; box.innerHTML = `<span>${d === 0 ? 'Bate certinho ✓' : d < 0 ? `Faltam ${brl(-d)}. Algum gasto em dinheiro não foi lançado?` : `Sobram ${brl(d)}. Algum recebimento não foi lançado?`}</span>`;
+    bt.innerHTML = d === 0 ? `<button type="button" class="btn pri" data-cf="anotar" ${dis}>Confirmar: está certo</button>`
+      : (d < 0 ? `<button type="button" class="btn pri" data-cf="despesa" ${dis}>Lançar a diferença como despesa…</button>`
+        : `${!C.temInicial ? `<button type="button" class="btn pri" data-cf="inicial" ${dis}>Usar como saldo inicial (não entra no DRE)</button>` : ''}<button type="button" class="btn ${C.temInicial ? 'pri' : 'sec'}" data-cf="receita" ${dis}>Lançar a diferença como receita…</button>`)
+        + `<button type="button" class="btn sec" data-cf="anotar" ${dis}>Só anotar a conferência</button>`;
+    bt.querySelectorAll('[data-cf]').forEach(b => b.onclick = async () => { const acao = b.dataset.cf, dados = { op: 'conferir', envio: E.envio, data: hojeISO(), contado: E.contado, acao };
+      if (acao === 'despesa' || acao === 'receita') {
+        const lado = acao === 'receita' ? 'rec' : 'desp', pls = planos().filter(p => p.ativo !== false && (lado === 'rec' ? p.tipo !== 'despesa' : p.tipo !== 'receita')).map(p => ({ v: p.id, t: p.nome })).sort((a, b) => a.t.localeCompare(b.t, 'pt-BR'));
+        const v = await escolher('Plano da diferença (' + (lado === 'rec' ? 'receita' : 'despesa') + ')', pls, '');
+        if (!v) return folhaConferirCart(E);
+        dados.planoId = v; aviso('Salvando…'); return enviarCart(dados, null, null, 'Conferência guardada');
+      }
+      enviarCart(dados, b, erroEl, acao === 'inicial' ? 'Saldo inicial guardado' : 'Conferência guardada'); }); };
+  dinheiro(f.querySelector('#cfVal'), c => { E.contado = c; pinta(); });
+  pinta();
 }
 
 /* ================================================================== */
@@ -1027,6 +1144,67 @@ async function carregarDre(per) {
 }
 const dreAtual = () => DV.per ? (DREC[DV.per] || (ST.dre && ST.dre.per === DV.per ? ST.dre : null)) : ST.dre;
 
+/* ---------- Filtros do DRE: origem (faturas, extratos, dinheiro), banco e responsável pelo cartão ----------
+   Valem na tela do DRE e nas telas de dentro (plano, contas sem plano). Ficam guardados no celular até "Limpar".
+   Extrato e dinheiro não têm responsável; dinheiro também não tem banco: esses filtros somem. */
+const ORIG_DRE = [['tudo', 'Tudo'], ['fat', 'Faturas'], ['ext', 'Extratos'], ['din', 'Dinheiro']];
+const COR_BANCO = { 'Itaú': '#EC7000', 'BRB': '#0A3D91', 'Sicoob': '#00A091', 'Porto Bank': '#1E5BC6', 'Caixa': '#005CA9' };
+const COR_PESSOA = ['#173172', '#B0457A', '#2E7D5B', '#8A5A10', '#5B3FA0', '#0E7490'];
+const filtroDre = () => (ST.drefiltro = ST.drefiltro || { o: 'tudo', b: [], r: [] });
+function arrumaFiltro(f) { if (f.o === 'ext' || f.o === 'din') f.r = []; if (f.o === 'din') f.b = []; return f; }
+const nFiltros = f => (f.o !== 'tudo' ? 1 : 0) + f.b.length + f.r.length;
+function passaDre(o, b, r, f) { f = f || filtroDre();
+  if (f.o !== 'tudo' && o !== f.o) return false;
+  if (f.b.length && !f.b.includes(b || '')) return false;
+  if (f.r.length && !(o === 'fat' && f.r.includes(r || ''))) return false;
+  return true; }
+const passaLinha = (l, f) => passaDre(l.k, l.b, l.r, f);
+/** Totais por mês só do que passa nos filtros (o painel manda os totais por origem|banco|responsável). */
+function totaisFiltro(D, f) { f = f || filtroDre(); if (!nFiltros(f) || !D.tg) return D.totais;
+  const t = {}; Object.keys(D.tg).forEach(m => Object.keys(D.tg[m]).forEach(k => { const i = k.indexOf('|'), j = k.indexOf('|', i + 1), v = D.tg[m][k];
+    if (!passaDre(k.slice(0, i), k.slice(i + 1, j), k.slice(j + 1), f)) return; const x = t[m] = t[m] || [0, 0]; x[0] += v[0]; x[1] += v[1]; })); return t; }
+/** Bancos e responsáveis que existem nos dados (para as opções da janela de filtros). */
+function opcoesFiltro(D, o) { const bs = new Set(), rs = new Set();
+  Object.values(D.tg || {}).forEach(g => Object.keys(g).forEach(k => { const [ko, kb, ...kr] = k.split('|'), kr2 = kr.join('|');
+    if ((o === 'tudo' || ko === o) && kb) bs.add(kb); if (ko === 'fat' && (o === 'tudo' || o === 'fat')) rs.add(kr2); }));
+  const ord = a => [...a].sort((x, y) => x === '' ? 1 : y === '' ? -1 : x.localeCompare(y, 'pt-BR'));
+  return { bancos: ord(bs), pessoas: ord(rs) }; }
+const ICFILTRO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 8v5l-4 2v-7z"/></svg>';
+function barraFiltros() { const f = filtroDre(), n = nFiltros(f), pills = [];
+  if (f.o !== 'tudo') pills.push(['o', ORIG_DRE.find(x => x[0] === f.o)[1]]);
+  f.b.forEach(b => pills.push(['b' + b, b])); f.r.forEach(r => pills.push(['r' + r, r || 'Sem responsável']));
+  return `<div class="dre-fbar"><button type="button" class="dre-fbt" id="dreFiltros" aria-haspopup="dialog">${ICFILTRO}Filtros${n ? `<i>${n}</i>` : ''}</button>
+    ${pills.map(([k, t]) => `<button type="button" class="dre-pil" data-dfx="${esc(k)}" aria-label="Tirar o filtro ${esc(t)}">${esc(t)}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`).join('')}</div>`; }
+function ligarFiltros(D) {
+  $('#dreFiltros').onclick = () => folhaFiltros(D);
+  document.querySelectorAll('[data-dfx]').forEach(b => b.onclick = () => { const f = filtroDre(), k = b.dataset.dfx;
+    if (k === 'o') f.o = 'tudo'; else if (k[0] === 'b') f.b = f.b.filter(x => x !== k.slice(1)); else f.r = f.r.filter(x => x !== k.slice(1));
+    arrumaFiltro(f); guardar('drefiltro'); tela(); });
+}
+function folhaFiltros(D) {
+  const E = JSON.parse(JSON.stringify(filtroDre()));
+  const f = abrirFolha(`<div class="folha-cab"><h3>Filtros do DRE<button type="button" class="lnk" id="fLimpa" style="font-size:13.5px">Limpar</button></h3></div><div class="folha-corpo det dre-ffolha"></div>`);
+  const corpo = f.querySelector('.folha-corpo');
+  const pinta = () => { arrumaFiltro(E); const op = opcoesFiltro(D, E.o), TT = totaisFiltro(D, E), T = totalPer(TT, D.per);
+    E.b = E.b.filter(b => op.bancos.includes(b)); E.r = E.r.filter(r => op.pessoas.includes(r));
+    const chip = (attr, on, ic, t) => `<button type="button" class="dre-ch" ${attr} aria-pressed="${on}">${ic}${esc(t)}</button>`;
+    corpo.innerHTML = `<span class="rot">Origem</span>
+      <div class="seg dre-seg4" role="group" aria-label="Origem">${ORIG_DRE.map(([k, t]) => `<button type="button" data-fo="${k}" aria-pressed="${E.o === k}">${t}</button>`).join('')}</div>
+      ${E.o !== 'din' ? `<span class="rot">Banco</span><div class="dre-chs">${op.bancos.map(b => chip(`data-fb="${esc(b)}"`, E.b.includes(b), `<span class="lg" style="background:${COR_BANCO[b] || 'var(--navy)'}">${esc(b.slice(0, 2).toUpperCase())}</span>`, b)).join('') || '<span class="mini">Nenhum banco.</span>'}</div>` : ''}
+      ${E.o === 'tudo' || E.o === 'fat' ? `<span class="rot">Responsável pelo cartão</span><div class="dre-chs">${op.pessoas.map((r, i) => chip(`data-fr="${esc(r)}"`, E.r.includes(r), `<span class="av" style="background:${r ? COR_PESSOA[i % COR_PESSOA.length] : 'var(--muted)'}">${esc((r || '?')[0].toUpperCase())}</span>`, r || 'Sem responsável')).join('') || '<span class="mini">Nenhum responsável.</span>'}</div>
+        ${E.o === 'tudo' && E.r.length ? '<span class="mini">Com responsável escolhido, só entram faturas de cartão.</span>' : ''}`
+        : `<div class="faixa" role="note"><span>${E.o === 'ext' ? 'Extrato bancário não tem responsável pelo cartão: esse filtro some.' : 'Dinheiro em espécie (Carteira): recebimentos e gastos do app pagos em “Dinheiro”. Não tem banco nem responsável: esses filtros somem.'}</span></div>`}
+      <button type="button" class="btn pri" id="fOk">${E.o === 'fat' || (E.r.length) ? 'Ver resultado · despesas ' + brl(T.desp) : 'Ver resultado · ' + (T.rec - T.desp < 0 ? '−' : '') + brl(Math.abs(T.rec - T.desp))}</button>`;
+    corpo.querySelectorAll('[data-fo]').forEach(b => b.onclick = () => { E.o = b.dataset.fo; pinta(); });
+    corpo.querySelectorAll('[data-fb]').forEach(b => b.onclick = () => { const v = b.dataset.fb; E.b = E.b.includes(v) ? E.b.filter(x => x !== v) : E.b.concat([v]); pinta(); });
+    corpo.querySelectorAll('[data-fr]').forEach(b => b.onclick = () => { const v = b.dataset.fr; E.r = E.r.includes(v) ? E.r.filter(x => x !== v) : E.r.concat([v]); pinta(); });
+    corpo.querySelector('#fOk').onclick = () => { ST.drefiltro = E; if (E.o === 'fat' || E.r.length) DV.lado = 'desp'; guardar('drefiltro'); fecharFolha(); tela(); };
+  };
+  f.querySelector('#fLimpa').onclick = () => { E.o = 'tudo'; E.b = []; E.r = []; pinta(); };
+  pinta();
+}
+const tipoContaDre = l => l.k === 'fat' ? 'fatura' : l.k === 'ext' ? 'extrato' : l.ori === 'app' ? 'gasto do app' : 'recebido em dinheiro';
+
 function telaDre() {
   if (!DV.per && ST.dre) DV.per = ST.dre.per;
   const D = dreAtual();
@@ -1042,8 +1220,9 @@ function telaDre() {
   }
   if (DV.plano) return telaDrePlano(D);
   const per = D.per, ehAno = ehAnoPer(per), hoje = hojeISO().slice(0, 7), ano = per.slice(0, 4);
-  const T = totalPer(D.totais, per), res = T.rec - T.desp;
-  const ant = ehAno ? String(+per - 1) : mesSoma(per, -1), TA = totalPer(D.totais, ant), rotAnt = ehAno ? ant : MESC[+ant.slice(5) - 1].toLowerCase();
+  const FL = filtroDre(), soDesp = FL.o === 'fat' || FL.r.length > 0, TT = totaisFiltro(D), T = totalPer(TT, per), res = T.rec - T.desp;
+  if (soDesp) DV.lado = 'desp';
+  const ant = ehAno ? String(+per - 1) : mesSoma(per, -1), TA = totalPer(TT, ant), rotAnt = ehAno ? ant : MESC[+ant.slice(5) - 1].toLowerCase();
   const varia = (a, b, subirBom) => { if (!TA.tem) return { t: ehAno ? 'sem ano anterior' : 'sem mês anterior', c: 'mut' }; if (!b) return { t: a ? 'novo no período' : 'sem variação', c: 'mut' };
     const d = (a - b) / Math.abs(b); if (Math.abs(d) < 0.005) return { t: '= ' + rotAnt, c: 'mut' }; return { t: (d > 0 ? '▲ ' : '▼ ') + pctBr(Math.abs(d)) + ' vs ' + rotAnt, c: (subirBom ? d > 0 : d < 0) ? 'ok' : 'neg' }; };
   const difR = res - (TA.rec - TA.desp), vRes = !TA.tem ? varia(0, 0) : Math.abs(difR) < 1 ? { t: '= ' + rotAnt, c: 'mut' } : { t: (difR > 0 ? '▲ ' : '▼ ') + brl(Math.abs(difR)) + ' vs ' + rotAnt, c: difR > 0 ? 'ok' : 'neg' };
@@ -1053,8 +1232,8 @@ function telaDre() {
   const mesesD = Object.keys(D.totais).sort(), anos = [...new Set(mesesD.map(m => m.slice(0, 4)).concat([hoje.slice(0, 4), ano]))].filter(a => a <= hoje.slice(0, 4)).sort();
   // gráfico: 6 meses até o período (ou os meses do ano)
   const serie = ehAno ? mesesD.filter(m => m.startsWith(per)) : mesesD.filter(m => m <= per).slice(-6);
-  const maxV = Math.max(1, ...serie.map(m => Math.max(D.totais[m][0], D.totais[m][1])));
-  const M = movsDre(D), lado = DV.lado, doLado = M.filter(x => x.l.lado === lado), totLado = doLado.reduce((a, x) => a + x.v, 0);
+  const tm = m => TT[m] || [0, 0], maxV = Math.max(1, ...serie.map(m => Math.max(tm(m)[0], tm(m)[1])));
+  const M = movsDre(D).filter(x => passaLinha(x.l)), lado = DV.lado, doLado = M.filter(x => x.l.lado === lado), totLado = doLado.reduce((a, x) => a + x.v, 0);
   const grupos = {}; doLado.forEach(x => { (grupos[x.pl] = grupos[x.pl] || []).push(x); });
   const linhaPlano = (nome, l, max, sub) => { const v = l.reduce((a, x) => a + x.v, 0), sem = !nome;
     return `<button type="button" class="dre-pl${sem ? ' sem' : ''}${sub ? ' sub' : ''}" data-dpl="${esc(nome)}"><span class="a"><span>${sem ? '⚠ ' + SEM_DRE : esc(nome)}</span><b>${brl(v)}</b></span>
@@ -1088,17 +1267,18 @@ function telaDre() {
       <button type="button" class="chip dre-anoint" data-dper="${ano}" aria-pressed="${ehAno}">Ano inteiro</button></div>
     <div class="rdv-meses" role="group" aria-label="Mês">${MESC.map((n, i) => { const m = ano + '-' + String(i + 1).padStart(2, '0'); return `<button type="button" data-dper="${m}" aria-pressed="${m === per}" ${m > hoje ? 'disabled' : ''}>${n}</button>`; }).join('')}</div>
   </div>
+  ${barraFiltros()}
   ${DV.carregando ? '<div class="dre-atualiza" role="status"><i></i>Atualizando…</div>' : ''}
   ${alerta}
   <div class="dre-kpis">
-    ${kpi('Receitas', brl(T.rec), varia(T.rec, TA.rec, true))}${kpi('Despesas', brl(T.desp), varia(T.desp, TA.desp, false))}
-    ${kpi('Resultado', (res < 0 ? '−' : '') + brl(Math.abs(res)), vRes, 'res')}${kpi('Margem', marg === null ? '—' : pctBr(marg), vM)}
+    ${soDesp ? kpi('Receitas', '—', { t: 'só em extratos e dinheiro', c: 'mut' }) : kpi('Receitas', brl(T.rec), varia(T.rec, TA.rec, true))}${kpi('Despesas', brl(T.desp), varia(T.desp, TA.desp, false))}
+    ${soDesp ? kpi('Resultado', '—', { t: 'precisa das receitas', c: 'mut' }, 'res') + kpi('Margem', '—', { t: 'precisa das receitas', c: 'mut' }) : kpi('Resultado', (res < 0 ? '−' : '') + brl(Math.abs(res)), vRes, 'res') + kpi('Margem', marg === null ? '—' : pctBr(marg), vM)}
   </div>
-  ${serie.length ? `<div class="dre-graf" style="grid-template-columns:repeat(${Math.max(6, serie.length)},minmax(0,1fr))" aria-label="Receitas e despesas por mês">${serie.map(m => { const [r, d] = D.totais[m], rr = r - d;
+  ${serie.length ? `<div class="dre-graf" style="grid-template-columns:repeat(${Math.max(6, serie.length)},minmax(0,1fr))" aria-label="Receitas e despesas por mês">${serie.map(m => { const [r, d] = tm(m), rr = r - d;
     return `<button type="button" class="dre-col${m === per ? ' sel' : ''}" data-dper="${m}" aria-label="${nomePer(m)}: receitas ${brl(r)}, despesas ${brl(d)}"><span class="res ${rr >= 0 ? 'ok' : 'neg'}">${rr >= 0 ? '+' : '−'}${milCurto(Math.abs(rr))}</span>
       <span class="par"><i class="r" style="height:${Math.round(Math.max(0, r) / maxV * 74)}px"></i><i class="d" style="height:${Math.round(Math.max(0, d) / maxV * 74)}px"></i></span><span class="m">${MESC[+m.slice(5) - 1]}</span></button>`; }).join('')}</div>
     <div class="dre-leg"><span><i class="r"></i>Receitas</span><span><i class="d"></i>Despesas</span></div>` : ''}
-  <div class="seg dre-seg" role="group" aria-label="Lado"><button type="button" data-dlado="rec" aria-pressed="${lado === 'rec'}">Receitas</button><button type="button" data-dlado="desp" aria-pressed="${lado === 'desp'}">Despesas</button></div>
+  <div class="seg dre-seg" role="group" aria-label="Lado"><button type="button" data-dlado="rec" aria-pressed="${lado === 'rec'}" ${soDesp ? 'disabled title="Faturas não têm receitas"' : ''}>Receitas</button><button type="button" data-dlado="desp" aria-pressed="${lado === 'desp'}">Despesas</button></div>
   <div class="dre-lista">${lista || `<div class="vazio">Nenhuma ${lado === 'rec' ? 'receita' : 'despesa'} em ${esc(nomePer(per))}.</div>`}</div>
   <div class="dre-tot"><span>Total de ${lado === 'rec' ? 'receitas' : 'despesas'}</span><b>${brl(totLado)}</b></div>
   <p class="mini" style="text-align:center">Mesmos números do DRE do painel. Toque num plano para ver as contas.</p>`;
@@ -1107,6 +1287,7 @@ function telaDre() {
   document.querySelectorAll('[data-dlado]').forEach(b => b.onclick = () => { DV.lado = b.dataset.dlado; tela(); });
   document.querySelectorAll('[data-dfonte]').forEach(b => b.onclick = () => { const id = b.dataset.dfonte; DV.abertos.has(id) ? DV.abertos.delete(id) : DV.abertos.add(id); tela(); });
   document.querySelectorAll('[data-dpl]').forEach(b => b.onclick = () => { DV.plano = { lado, pl: b.dataset.dpl }; tela(); $('#corpo').scrollTop = 0; });
+  ligarFiltros(D);
   document.querySelectorAll('[data-dsem]').forEach(b => b.onclick = () => { DV.lado = b.dataset.dsem; DV.plano = { lado: DV.lado, pl: '' }; tela(); $('#corpo').scrollTop = 0; });
 }
 function trocarPerDre(p) {
@@ -1116,19 +1297,33 @@ function trocarPerDre(p) {
 }
 /** Contas de um plano no período. */
 function telaDrePlano(D) {
-  const { lado, pl } = DV.plano, M = movsDre(D).filter(x => x.l.lado === lado && x.pl === pl).sort((a, b) => b.v - a.v);
-  const totLado = movsDre(D).filter(x => x.l.lado === lado).reduce((a, x) => a + x.v, 0), tot = M.reduce((a, x) => a + x.v, 0);
+  const { lado, pl } = DV.plano, todosM = movsDre(D).filter(x => x.l.lado === lado && x.pl === pl), M = todosM.filter(x => passaLinha(x.l)).sort((a, b) => b.v - a.v), fora = todosM.length - M.length;
+  const totLado = movsDre(D).filter(x => x.l.lado === lado && passaLinha(x.l)).reduce((a, x) => a + x.v, 0), tot = M.reduce((a, x) => a + x.v, 0);
   $('#titulo').firstChild.textContent = pl || SEM_DRE; $('#quem').textContent = 'DRE · ' + nomePer(D.per);
   $('#corpo').innerHTML = `<button type="button" class="rdv-volta" id="dreVolta"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>DRE · ${esc(nomePer(D.per))}</button>
+    ${barraFiltros()}
     ${!ST.online ? '<div class="faixa" role="note"><span><b>Sem internet.</b> Só consulta: transferir, dividir e classificar precisam de conexão.</span></div>' : ''}
-    <div class="cartao rdv-res"><span><b>${plural(M.length, 'conta', 'contas')}</b><small>${pctBr(totLado ? tot / totLado : 0)} ${lado === 'rec' ? 'das receitas' : 'das despesas'}</small></span><span class="v"><b style="font-family:var(--f-display);font-size:18px">${brl(tot)}</b></span></div>
+    <div class="cartao rdv-res"><span><b>${plural(M.length, 'conta', 'contas')}</b><small>${fora ? 'com os filtros · ' : ''}${pctBr(totLado ? tot / totLado : 0)} ${lado === 'rec' ? 'das receitas' : 'das despesas'}</small></span><span class="v"><b style="font-family:var(--f-display);font-size:18px">${brl(tot)}</b></span></div>
+    ${fora ? `<div class="dre-fora">${plural(fora, 'conta', 'contas')} ${pl ? 'deste plano' : 'sem plano'} ${fora === 1 ? 'fica' : 'ficam'} fora pelos filtros. <button type="button" class="lnk" id="dreVerTodas">Ver todas</button></div>` : ''}
     ${!pl ? '<p class="mini" style="margin:0 4px 8px">Estas contas ainda não têm plano. Toque numa delas para dar a descrição e o plano.</p>' : ''}
     <div class="cartao dre-contas">${M.map((x, i) => { const l = x.l;
       return `<button type="button" class="dre-conta" data-dconta="${i}"><span class="t"><b>${esc(l.ds || l.l)}${x.parte ? `<span class="tg">÷ ${x.parte}/${l.dv.length}</span>` : ''}${l.n > 1 ? `<span class="tg">${esc((l.p.match(/(\d+) de (\d+)/) || []).slice(1).join('/') || 'parcela')}</span>` : ''}</b>
-        <small>${ddmm(l.d)} · ${esc(l.c)} · ${l.k === 'fat' ? 'fatura' : 'extrato'}${l.ds && l.ds !== l.l ? ' · ' + esc(l.l) : ''}</small></span><b class="v">${(x.v < 0 ? '−' : '') + brl(Math.abs(x.v))}</b></button>`; }).join('') || '<div class="vazio">Nenhuma conta.</div>'}</div>
+        <small>${ddmm(l.d)} · ${esc(l.c)} · ${tipoContaDre(l)}${l.r ? ' · ' + esc(l.r) : ''}${l.ds && l.ds !== l.l ? ' · ' + esc(l.l) : ''}</small></span><b class="v">${(x.v < 0 ? '−' : '') + brl(Math.abs(x.v))}</b></button>`; }).join('') || '<div class="vazio">Nenhuma conta.</div>'}</div>
     <p class="mini" style="text-align:center">${pl ? 'Toque numa conta para transferir ou dividir.' : ''}</p>`;
   $('#dreVolta').onclick = () => { DV.plano = null; tela(); $('#corpo').scrollTop = 0; };
-  document.querySelectorAll('[data-dconta]').forEach(b => b.onclick = () => folhaContaDre(D, M[+b.dataset.dconta].l));
+  ligarFiltros(D);
+  const vt = $('#dreVerTodas'); if (vt) vt.onclick = () => { ST.drefiltro = { o: 'tudo', b: [], r: [] }; guardar('drefiltro'); tela(); };
+  document.querySelectorAll('[data-dconta]').forEach(b => b.onclick = () => { const l = M[+b.dataset.dconta].l; l.k === 'din' ? folhaDinDre(l) : folhaContaDre(D, l); });
+}
+
+/** Movimento da Carteira no DRE: só consulta; muda-se na Carteira (recebimento) ou em Lançamentos (gasto do app). */
+function folhaDinDre(l) {
+  const app = l.ori === 'app';
+  const f = abrirFolha(`<div class="folha-cab"><h3>${esc(l.ds || l.l)}<span class="mini">${ddmmaaaa(l.d)}</span></h3></div><div class="folha-corpo det">
+    <span class="mini">Carteira (dinheiro) · ${tipoContaDre(l)}${l.dq ? ' · de ' + esc(l.dq) : ''} · <b style="color:var(--navy)">${brl(Math.abs(l.v))}</b> · ${esc(l.pl || '')}</span>
+    <div class="faixa" role="note"><span>${app ? 'Gasto lançado no app com a forma <b>Dinheiro</b>. Para mudar o plano ou o valor, edite o lançamento.' : 'Movimento da <b>Carteira</b>. Para mudar o plano, o valor ou a data, edite na Carteira.'}</span></div>
+    <button type="button" class="btn pri" id="dinIr">${app ? 'Abrir Lançamentos' : 'Abrir a Carteira'}</button></div>`);
+  f.querySelector('#dinIr').onclick = () => { if (!app) CV.mes = l.d.slice(0, 7); irAba(app ? 'lista' : 'cart'); };
 }
 
 /**
@@ -1272,8 +1467,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { if (ST.fila.length && ST.online && !enviando) enviarFila(); }, 30000);
 
 (async function iniciar() {
-  const [sessao, dados, fila, recusados, rascunho, dre] = await Promise.all(['sessao', 'dados', 'fila', 'recusados', 'rascunho', 'dre'].map(k => BD.get(k)));
-  ST.sessao = sessao || null; ST.dados = dados || null; ST.dre = dre || null; ST.fila = fila || []; ST.recusados = recusados || []; R = rascunho || null;
+  const [sessao, dados, fila, recusados, rascunho, dre, drefiltro] = await Promise.all(['sessao', 'dados', 'fila', 'recusados', 'rascunho', 'dre', 'drefiltro'].map(k => BD.get(k)));
+  ST.sessao = sessao || null; ST.dados = dados || null; ST.dre = dre || null; ST.drefiltro = drefiltro || null; ST.fila = fila || []; ST.recusados = recusados || []; R = rascunho || null;
   ST.fila.forEach(o => { if (o.tentou === undefined) o.tentou = false; });
   if (ST.sessao && !ST.dados && ST.online && tokenValido()) $('#corpo').innerHTML = '<div class="carregando"><i></i></div>';
   tela();
