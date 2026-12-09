@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '15';
+const APP_VERSAO = '16';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -797,8 +797,8 @@ const ligarVolta = () => { $('#rVolta').onclick = () => { RL.tela = null; tela()
 function cartaoItem(u, gerar, receber, extra) {
   const r = u.rec, dif = r ? r.valor - u.total : 0;
   return `<div class="rdv-un">
-    <div class="l1"><b>${esc(u.nome)}</b>${r ? `<span class="pill ok">Recebido ${ddmm(r.data)}</span>` : receber ? '<span class="pill warn">A receber</span>' : ''}</div>
-    <small>${plural(u.l.length, 'despesa', 'despesas')} · ${brl(u.total)}${r ? ` · caiu ${brl(r.valor)}${dif ? ` <span style="color:var(--warn)">(${dif < 0 ? 'faltaram' : 'sobraram'} ${brl(Math.abs(dif))})</span>` : ''}` : ''}${extra || ''}</small>
+    <div class="l1"><b>${esc(u.nome)}</b>${r ? `<span class="pill ok">Recebido ${ddmm(r.data)}${formaCurta(r) ? ' · ' + formaCurta(r) : ''}</span>` : receber ? '<span class="pill warn">A receber</span>' : ''}</div>
+    <small>${plural(u.l.length, 'despesa', 'despesas')} · ${brl(u.total)}${r ? ` · caiu ${brl(r.valor)}${dif ? ` <span style="color:var(--warn)">(${dif < 0 ? 'faltaram' : 'sobraram'} ${brl(Math.abs(dif))})</span>` : ''}` : ''}${r && r.forma === 'dinheiro' ? '<br>Lançado na Carteira' : r && r.forma === 'deposito' ? `<br>${esc(nomeContaReemb(r.conta))} · o painel confere no extrato` : ''}${extra || ''}</small>
     <div class="bt"><button type="button" class="btn sec" data-rpdf="${gerar}">Gerar PDF</button>${receber ? `<button type="button" class="btn ${r ? 'sec' : 'pri verde'}" data-rrec="${receber}">${r ? 'Alterar' : '✓ Recebi'}</button>` : ''}</div>
   </div>`;
 }
@@ -849,33 +849,77 @@ function folhaRdvSimples(g, u) {
   let ad = 0; dinheiro(f.querySelector('#rvAd'), c => { ad = c; });
   f.querySelector('#rvOk').onclick = () => gerarPdf({ tipo: 'simples', grupo: g.chave, mes: RL.mes, adiantamento: ad }, f.querySelector('#rvOk'), f.querySelector('#rvErro'));
 }
-/** "Recebi o dinheiro": data e valor que caiu na conta (começa no total do RDV). Alterar ou desfazer depois. */
+/* Como o reembolso chegou (v16): Dinheiro (quem tem a Carteira) entra sozinho na Carteira; Depósito em conta (administradores)
+   ajuda o painel a reconhecer o crédito no extrato. Sem nenhuma das duas, só data e valor. */
+const PLANO_REEMB = { farid: ['PR017', 'Farid · Reembolsos'], aneethun_es: ['PR018', 'Aneethun ES · Reembolsos'], aneethun_bh: ['PR016', 'Aneethun BH · Reembolsos'], unitudo: ['PR009', 'UniTudo · Reembolso'] };
+const CONTAS_REEMB = [['hm', 'Sicoob H Morais'], ['pes', 'Sicoob Pessoal'], ['itau', 'Itaú'], ['caixa', 'Caixa']];
+const CARTEIRA_INICIO = '2026-12-01';
+const nomeContaReemb = c => (CONTAS_REEMB.find(x => x[0] === c) || [])[1] || '';
+const planoReemb = ch => { const p = PLANO_REEMB[ch]; if (!p) return ''; const x = planos().find(y => y.id === p[0]); return x ? x.nome : p[1]; };
+const formaCurta = r => r.forma === 'dinheiro' ? 'Dinheiro' : r.forma === 'deposito' ? 'Depósito' : '';
+const temCarteiraUsuario = () => !!(ST.dados && ST.dados.usuario && ST.dados.usuario.carteira && ST.dados.carteira);
+/** "Recebi o dinheiro": como recebeu, data e valor que caiu (começa no total do RDV). Alterar ou desfazer depois. */
 function folhaRecebi(g, u, rotulo) {
-  const r = u.rec, mes = RL.mes;
+  const r = u.rec, mes = RL.mes, podeDin = temCarteiraUsuario(), podeDep = ehAdmin();
+  const atual = r ? r.forma || '' : '';
+  // forma que esta pessoa não pode escolher (ex.: depósito marcado por um administrador): fica como está
+  const fixa = r && atual && !(atual === 'dinheiro' ? podeDin : podeDep);
+  const escolhe = !fixa && (podeDin || podeDep);
+  const E = { forma: fixa ? null : atual, conta: r && r.conta || '' };
+  const ch = (k, t, sel, attr) => `<button type="button" class="chip" ${attr}="${k}" aria-pressed="${sel}">${t}</button>`;
+  const pl = planoReemb(g.chave);
   const f = abrirFolha(`<div class="folha-cab"><h3>Recebi o dinheiro</h3></div><div class="folha-corpo det">
     <span class="mini">${esc(rotulo)} · ${esc(nomeMes(mes))}<br>Total do RDV: ${brl(u.total)}</span>
+    ${escolhe ? `<div class="campo"><span class="rot">Como recebeu?</span><div class="chips" role="group" aria-label="Como recebeu">${podeDin ? ch('dinheiro', 'Dinheiro', atual === 'dinheiro', 'data-rbf') : ''}${podeDep ? ch('deposito', 'Depósito em conta', atual === 'deposito', 'data-rbf') : ''}</div>${!podeDep ? '<span class="mini">Sem marcar: guarda só a data e o valor.</span>' : ''}</div>
+      <div class="campo" id="rbContas" ${atual === 'deposito' ? '' : 'hidden'}><span class="rot">Em qual conta caiu?</span><div class="chips" role="group" aria-label="Conta">${CONTAS_REEMB.map(([k, t]) => ch(k, t, E.conta === k, 'data-rbc')).join('')}</div></div>`
+      : fixa ? `<div class="campo"><span class="rot">Como recebeu</span><b style="color:var(--navy);font-size:14px">${atual === 'dinheiro' ? 'Dinheiro (na Carteira)' : 'Depósito em conta' + (r.conta ? ' · ' + esc(nomeContaReemb(r.conta)) : '')}</b><span class="mini">Marcado por um administrador. Você pode mudar a data e o valor.</span></div>` : ''}
     <div class="campo"><label class="rot" for="rbData">Data do recebimento</label><input class="busca" id="rbData" type="date" max="${hojeISO()}" value="${r ? r.data : hojeISO()}"></div>
     <div class="campo"><label class="rot" for="rbValor">Valor que caiu na conta</label><input class="busca rdv-valor" id="rbValor" inputmode="numeric" value="${brl(r ? r.valor : u.total)}"></div>
     <div class="resto" id="rbDif" hidden></div>
+    ${pl ? `<div class="campo"><span class="rot">Plano de receita</span><b style="color:var(--navy);font-size:14px">${esc(pl)}</b></div>` : ''}
+    <div class="resto" id="rbNota" hidden></div>
     <span class="mini" id="rbErro" role="alert" style="color:var(--neg);font-weight:700"></span>
     <button type="button" class="btn pri verde" id="rbOk">${r ? 'Salvar alteração' : 'Confirmar recebimento'}</button>
     ${r ? '<button type="button" class="btn sec" id="rbDesf">Desfazer recebimento</button>' : ''}</div>`);
   let valor = r ? r.valor : u.total;
   const dif = () => { const d = valor - u.total, el = f.querySelector('#rbDif'); el.hidden = !d || !valor; el.textContent = d < 0 ? `Faltaram ${brl(-d)} em relação ao total do RDV` : `Veio ${brl(d)} a mais que o total do RDV`; };
   dinheiro(f.querySelector('#rbValor'), c => { valor = c; dif(); }); dif();
+  const nota = () => { const el = f.querySelector('#rbNota'), fm = E.forma;
+    el.hidden = !(escolhe && (fm || (r && podeDep)));
+    el.className = 'resto' + (fm ? ' ok' : '');
+    el.textContent = fm === 'dinheiro' ? 'Vai para a Carteira como recebimento em dinheiro e entra no DRE.'
+      : fm === 'deposito' ? 'Não mexe na Carteira. Fica guardado para o painel reconhecer este depósito no extrato.'
+      : 'Marcado antes desta opção: escolha como recebeu (Dinheiro lança na Carteira).'; };
+  nota();
+  f.querySelectorAll('[data-rbf]').forEach(b => b.onclick = () => {
+    E.forma = E.forma === b.dataset.rbf && !podeDep ? '' : b.dataset.rbf;   // sem o depósito, Dinheiro liga e desliga
+    f.querySelectorAll('[data-rbf]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.rbf === E.forma)));
+    f.querySelector('#rbContas').hidden = E.forma !== 'deposito'; f.querySelector('#rbErro').textContent = ''; nota(); });
+  f.querySelectorAll('[data-rbc]').forEach(b => b.onclick = () => { E.conta = b.dataset.rbc;
+    f.querySelectorAll('[data-rbc]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.rbc === E.conta))); f.querySelector('#rbErro').textContent = ''; });
   const enviar = async (dados, botao) => {
     const erro = f.querySelector('#rbErro');
     if (!ST.online) return erro.textContent = 'Sem internet: marcar o recebimento precisa de conexão.';
     if (!tokenValido()) { fecharFolha(true); return folhaLogin(); }
     const txt = botao.textContent; botao.disabled = true; botao.textContent = 'Salvando…'; erro.textContent = '';
-    try { const res = await api('reembolso', Object.assign({ grupo: g.chave, mes, unidadeId: u.id }, dados)); ST.dados.reembolsos = res.reembolsos; await guardar('dados'); fecharFolha(); aviso(dados.desfazer ? 'Recebimento desfeito' : 'Recebimento guardado'); tela(); }
+    try { const res = await api('reembolso', Object.assign({ grupo: g.chave, mes, unidadeId: u.id }, dados)); ST.dados.reembolsos = res.reembolsos; if (res.carteira) ST.dados.carteira = res.carteira;
+      await guardar('dados'); fecharFolha(); aviso(dados.desfazer ? 'Recebimento desfeito' : dados.forma === 'dinheiro' ? 'Recebimento guardado na Carteira' : 'Recebimento guardado'); tela(); }
     catch (e) { erro.textContent = e.login ? 'Entre de novo para salvar.' : e.message; botao.disabled = false; botao.textContent = txt; }
   };
   f.querySelector('#rbOk').onclick = () => {
-    const data = f.querySelector('#rbData').value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return f.querySelector('#rbErro').textContent = 'Informe a data do recebimento.';
-    if (!(valor > 0)) return f.querySelector('#rbErro').textContent = 'Informe o valor que caiu na conta.';
-    enviar({ data, valor }, f.querySelector('#rbOk'));
+    const data = f.querySelector('#rbData').value, erro = f.querySelector('#rbErro');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return erro.textContent = 'Informe a data do recebimento.';
+    if (data > hojeISO()) return erro.textContent = 'A data não pode ser depois de hoje.';
+    if (!(valor > 0)) return erro.textContent = 'Informe o valor que caiu na conta.';
+    const dados = { data, valor };
+    if (escolhe) {
+      if (podeDep && !E.forma) return erro.textContent = 'Escolha como recebeu: Dinheiro ou Depósito em conta.';
+      if (E.forma === 'deposito' && !E.conta) return erro.textContent = 'Escolha em qual conta caiu.';
+      if (E.forma === 'dinheiro' && data < CARTEIRA_INICIO) return erro.textContent = 'Dinheiro vai para a Carteira, que começa em 01/12/2026. Use outra data ou Depósito em conta.';
+      dados.forma = E.forma; if (E.forma === 'deposito') dados.conta = E.conta;
+    } else if (!fixa && !r) dados.forma = '';
+    else if (fixa && atual === 'dinheiro' && data < CARTEIRA_INICIO) return erro.textContent = 'Recebido em dinheiro: a data não pode ser antes de 01/12/2026.';
+    enviar(dados, f.querySelector('#rbOk'));
   };
   const d = f.querySelector('#rbDesf'); if (d) d.onclick = () => enviar({ desfazer: true }, d);
 }
@@ -1008,7 +1052,7 @@ function irAba(aba) {
 /* Carteira: dinheiro em espécie (administradores)                      */
 /* Recebimentos lançados aqui; gastos do app pagos em "Dinheiro" entram sozinhos (a partir de dez/2026). Precisa de internet para gravar. */
 const CV = { mes: '' };
-const temCarteira = () => ehAdmin() && !!(ST.dados && ST.dados.carteira);
+const temCarteira = () => !!(ST.dados && ST.dados.carteira);   // o servidor só manda a Carteira para quem tem a tela marcada em Usuários do App
 const sinalCart = m => (m.tipo === 'app' || m.tipo === 'ajuste_saida') ? -1 : 1;
 const ICCART = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.3"/></svg>';
 function telaCarteira() {
@@ -1022,8 +1066,8 @@ function telaCarteira() {
   const dias = []; itens.forEach(x => { const u = dias[dias.length - 1]; if (u && u.data === x.data) u.l.push(x); else dias.push({ data: x.data, l: [x] }); });
   const linha = x => { if (x.c) { const c = x.c, d = c.valor - c.saldoApp;
       return `<div class="cart-mov conf"><span><b>Conferência</b><small>Contei ${brl(c.valor)} · ${d ? (d < 0 ? 'faltavam ' : 'sobravam ') + brl(Math.abs(d)) : 'batia certinho ✓'}${c.obs ? ' · ' + esc(c.obs) : ''}</small></span><span class="v">${brl(c.valor)}</span></div>`; }
-    const m = x.m, s = sinalCart(m), tag = m.tipo === 'app' ? '<span class="tg tg-app">do app</span>' : m.tipo === 'inicial' ? '<span class="tg">saldo inicial</span>' : m.tipo !== 'entrada' ? '<span class="tg">ajuste</span>' : '';
-    const sub = m.tipo === 'app' ? `Lançado no app · ${esc(m.plano)}${m.quem ? ' · ' + esc(m.quem) : ''}` : m.tipo === 'inicial' ? 'Não entra no DRE' : m.tipo === 'entrada' ? `Recebi em dinheiro · ${esc(m.plano)}${m.deQuem ? ' · de ' + esc(m.deQuem) : ''}` : `Diferença na conferência · ${esc(m.plano)}`;
+    const m = x.m, s = sinalCart(m), tag = m.tipo === 'app' ? '<span class="tg tg-app">do app</span>' : m.tipo === 'rdv' ? '<span class="tg tg-app">do RDV</span>' : m.tipo === 'inicial' ? '<span class="tg">saldo inicial</span>' : m.tipo !== 'entrada' ? '<span class="tg">ajuste</span>' : '';
+    const sub = m.tipo === 'rdv' ? `RDV de ${esc(MESC[+m.mesRdv.slice(5) - 1].toLowerCase())}/${m.mesRdv.slice(0, 4)} · ${esc(m.plano)}` : m.tipo === 'app' ? `Lançado no app · ${esc(m.plano)}${m.quem ? ' · ' + esc(m.quem) : ''}` : m.tipo === 'inicial' ? 'Não entra no DRE' : m.tipo === 'entrada' ? `Recebi em dinheiro · ${esc(m.plano)}${m.deQuem ? ' · de ' + esc(m.deQuem) : ''}` : `Diferença na conferência · ${esc(m.plano)}`;
     return `<button type="button" class="cart-mov" data-cmov="${esc(m.id)}"><span><b>${esc(m.desc)}</b>${tag}<small>${sub}</small></span><span class="v ${m.tipo === 'inicial' ? '' : s > 0 ? 'e' : 's'}">${s > 0 ? '+' : '−'} ${brl(m.valor)}</span></button>`; };
   $('#corpo').innerHTML = `
   ${!ST.online ? '<div class="faixa" role="note"><span><b>Sem internet.</b> Só consulta: lançar e conferir precisam de conexão.</span></div>' : ''}
@@ -1045,6 +1089,12 @@ function telaCarteira() {
         <span class="mini">${esc(m.plano)} · <b style="color:var(--navy)">${brl(m.valor)}</b>${m.quem ? ' · ' + esc(m.quem) : ''}</span>
         <div class="faixa" role="note"><span>Gasto lançado no app com a forma <b>Dinheiro</b>. Para mudar, edite o lançamento em Lançamentos.</span></div>
         <button type="button" class="btn pri" id="cIrLanc">Abrir Lançamentos</button></div>`); f.querySelector('#cIrLanc').onclick = () => irAba('lista'); return; }
+    if (m.tipo === 'rdv') { const temIr = gruposRdvApp().some(x => x.chave === m.grupo);
+      const f = abrirFolha(`<div class="folha-cab"><h3>${esc(m.desc)}<span class="mini">${ddmmaaaa(m.data)}</span></h3></div><div class="folha-corpo det">
+        <span class="mini">${esc(m.plano)} · <b style="color:var(--navy)">${brl(m.valor)}</b></span>
+        <div class="faixa" role="note"><span>Reembolso do RDV recebido em <b>Dinheiro</b>. Para mudar a data, o valor ou a forma, use o “Alterar” no RDV.</span></div>
+        ${temIr ? '<button type="button" class="btn pri" id="cIrRdv">Abrir o RDV</button>' : ''}</div>`);
+      const b = f.querySelector('#cIrRdv'); if (b) b.onclick = () => { irAba('rel'); RL.mes = m.mesRdv; RL.tela = m.grupo; tela(); }; return; }
     folhaRecebiCart(m); });
 }
 /** Envia uma gravação da Carteira e atualiza a tela. */
@@ -1203,7 +1253,7 @@ function folhaFiltros(D) {
   f.querySelector('#fLimpa').onclick = () => { E.o = 'tudo'; E.b = []; E.r = []; pinta(); };
   pinta();
 }
-const tipoContaDre = l => l.k === 'fat' ? 'fatura' : l.k === 'ext' ? 'extrato' : l.ori === 'app' ? 'gasto do app' : 'recebido em dinheiro';
+const tipoContaDre = l => l.k === 'fat' ? 'fatura' : l.k === 'ext' ? 'extrato' : l.ori === 'app' ? 'gasto do app' : l.ori === 'rdv' ? 'reembolso de RDV em dinheiro' : 'recebido em dinheiro';
 
 function telaDre() {
   if (!DV.per && ST.dre) DV.per = ST.dre.per;
@@ -1318,12 +1368,12 @@ function telaDrePlano(D) {
 
 /** Movimento da Carteira no DRE: só consulta; muda-se na Carteira (recebimento) ou em Lançamentos (gasto do app). */
 function folhaDinDre(l) {
-  const app = l.ori === 'app';
+  const app = l.ori === 'app', rdv = l.ori === 'rdv';
   const f = abrirFolha(`<div class="folha-cab"><h3>${esc(l.ds || l.l)}<span class="mini">${ddmmaaaa(l.d)}</span></h3></div><div class="folha-corpo det">
     <span class="mini">Carteira (dinheiro) · ${tipoContaDre(l)}${l.dq ? ' · de ' + esc(l.dq) : ''} · <b style="color:var(--navy)">${brl(Math.abs(l.v))}</b> · ${esc(l.pl || '')}</span>
-    <div class="faixa" role="note"><span>${app ? 'Gasto lançado no app com a forma <b>Dinheiro</b>. Para mudar o plano ou o valor, edite o lançamento.' : 'Movimento da <b>Carteira</b>. Para mudar o plano, o valor ou a data, edite na Carteira.'}</span></div>
-    <button type="button" class="btn pri" id="dinIr">${app ? 'Abrir Lançamentos' : 'Abrir a Carteira'}</button></div>`);
-  f.querySelector('#dinIr').onclick = () => { if (!app) CV.mes = l.d.slice(0, 7); irAba(app ? 'lista' : 'cart'); };
+    <div class="faixa" role="note"><span>${app ? 'Gasto lançado no app com a forma <b>Dinheiro</b>. Para mudar o plano ou o valor, edite o lançamento.' : rdv ? 'Reembolso do RDV recebido em <b>Dinheiro</b>. Para mudar, use o “Alterar” no RDV.' : 'Movimento da <b>Carteira</b>. Para mudar o plano, o valor ou a data, edite na Carteira.'}</span></div>
+    ${!app && !temCarteira() ? '' : `<button type="button" class="btn pri" id="dinIr">${app ? 'Abrir Lançamentos' : 'Abrir a Carteira'}</button>`}</div>`);
+  const ir = f.querySelector('#dinIr'); if (ir) ir.onclick = () => { if (!app) CV.mes = l.d.slice(0, 7); irAba(app ? 'lista' : 'cart'); };
 }
 
 /**
