@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '18';
+const APP_VERSAO = '19';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -512,6 +512,117 @@ function filtrados(ls) {
 }
 const valorFiltrado = l => ST.filtro.plano ? l.partes.filter(p => p.planoId === ST.filtro.plano).reduce((a, p) => a + p.valor, 0) : l.valor;
 const etiqueta = l => l.status === 'fila' ? '<span class="st fila">Aguardando envio</span>' : l.status === 'erro' ? '<span class="st erro">Não aceito</span>' : l.status === 'ok' ? '<span class="st ok">Na fatura ✓</span>' : '<span class="st esp">Aguardando fatura</span>';
+/* ================================================================== */
+/* Exportar lançamentos (v19): Excel (.xlsx) feito no próprio celular, sem internet e sem mexer nos dados */
+/* ================================================================== */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+/** Zip sem compressão (é o que o .xlsx precisa por dentro). arqs: [[nome, texto]] */
+function zipSimples(arqs) {
+  const enc = new TextEncoder(), partes = [], central = []; let pos = 0;
+  const u16 = v => [v & 255, (v >>> 8) & 255], u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+  const agora = new Date(), dt = ((agora.getHours() << 11) | (agora.getMinutes() << 5) | (agora.getSeconds() >> 1)), dd = (((agora.getFullYear() - 1980) << 9) | ((agora.getMonth() + 1) << 5) | agora.getDate());
+  arqs.forEach(([nome, txt]) => {
+    const n = enc.encode(nome), d = enc.encode(txt), c = crc32(d);
+    const comum = [...u16(20), ...u16(0x0800), ...u16(0), ...u16(dt), ...u16(dd), ...u32(c), ...u32(d.length), ...u32(d.length), ...u16(n.length)];
+    const loc = new Uint8Array([...u32(0x04034b50), ...comum, ...u16(0)]);
+    partes.push(loc, n, d);
+    central.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...comum, ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(pos)]), n);
+    pos += loc.length + n.length + d.length;
+  });
+  const tamC = central.reduce((a, x) => a + x.length, 0);
+  const fim = new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(arqs.length), ...u16(arqs.length), ...u32(tamC), ...u32(pos), ...u16(0)]);
+  return new Blob([...partes, ...central, fim], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+/** Planilha .xlsx de uma aba. cols: [{t: título, w: largura, tipo: 'txt'|'data'|'num'|'int'}]; linhas: arrays de valores. */
+function xlsxSimples(aba, cols, linhas) {
+  const x = v => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const letra = i => { let s = ''; i++; while (i) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; };
+  const serial = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(iso || ''); if (!m) return null;
+    return (Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5 + ((+m[4] || 0) * 60 + (+m[5] || 0)) / 1440; };
+  const cel = (v, j, i) => { const r = letra(j) + i, tp = cols[j].tipo;
+    if (v == null || v === '') return '';
+    if (tp === 'data') { const n = serial(v); return n == null ? '' : `<c r="${r}" s="2"><v>${n}</v></c>`; }
+    if (tp === 'num' || tp === 'int') return `<c r="${r}" s="${tp === 'num' ? 3 : 0}"><v>${Number(v)}</v></c>`;
+    return `<c r="${r}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`; };
+  const cab = `<row r="1">${cols.map((c, j) => `<c r="${letra(j)}1" s="1" t="inlineStr"><is><t>${x(c.t)}</t></is></c>`).join('')}</row>`;
+  const corpo = linhas.map((l, i) => `<row r="${i + 2}">${l.map((v, j) => cel(v, j, i + 2)).join('')}</row>`).join('');
+  const ult = letra(cols.length - 1) + (linhas.length + 1);
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols.map((c, j) => `<col min="${j + 1}" max="${j + 1}" width="${c.w}" customWidth="1"/>`).join('')}</cols><sheetData>${cab}${corpo}</sheetData><autoFilter ref="A1:${ult}"/></worksheet>`;
+  const estilos = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/><numFmt numFmtId="165" formatCode="#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B1F4D"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return zipSimples([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${x(aba).slice(0, 31)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${x(aba).slice(0, 31)}'!$A$1:$${ult.replace(/\d+$/, '')}$${linhas.length + 1}</definedName></definedNames></workbook>`],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/worksheets/sheet1.xml', sheet],
+    ['xl/styles.xml', estilos]
+  ]);
+}
+const COLS_EXP = [{ t: 'Data', w: 17, tipo: 'data' }, { t: 'Descrição', w: 34 }, { t: 'Plano de contas', w: 28 }, { t: 'Valor (R$)', w: 13, tipo: 'num' }, { t: 'Valor total do lançamento (R$)', w: 15, tipo: 'num' },
+  { t: 'Parte', w: 7 }, { t: 'Forma de pagamento', w: 26 }, { t: 'Parcelas', w: 9, tipo: 'int' }, { t: 'Estabelecimento', w: 22 }, { t: 'Detalhes', w: 30 },
+  { t: 'Lançado por', w: 18 }, { t: 'Situação', w: 20 }, { t: 'Observação', w: 30 }, { t: 'ID', w: 14 }];
+const situacaoTxt = l => l.status === 'fila' ? 'Aguardando envio' : l.status === 'erro' ? 'Não aceito pelo painel' : l.status === 'ok' ? 'Na fatura/extrato' : 'Aguardando fatura/extrato';
+/** Uma linha por parte (conta dividida = uma linha por plano). Com o filtro de plano na tela, só a parte desse plano. */
+function linhasExport(ls, soPlano) {
+  const out = [];
+  ls.slice().sort((a, b) => a.data.localeCompare(b.data)).forEach(l => {
+    const ps = soPlano ? l.partes.filter(p => p.planoId === soPlano) : l.partes;
+    ps.forEach(p => {
+      const i = l.partes.indexOf(p) + 1;
+      const det = [p.viagemId && 'Viagem: ' + nomeOpcao('tipo_viagem', p.viagemId), p.unidadeId && 'Unidade Farid: ' + nomeOpcao('unidade_farid', p.unidadeId),
+        p.unidadeId && p.verba && 'Verba diretor: ' + brl(p.valorVerba), p.fazendaId && 'Fazenda: ' + nomeOpcao('tipo_fazenda', p.fazendaId)].filter(Boolean).join(' · ');
+      out.push([l.data, l.desc, planoNome(p.planoId) || p.plano || '', p.valor / 100, l.valor / 100, l.partes.length > 1 ? i + '/' + l.partes.length : '',
+        formaNome(l.formaId), l.parcelas || 1, l.estabId ? nomeOpcao('estabelecimento', l.estabId) : '', det, l.usuario || '', situacaoTxt(l), l.obs || '', l.id]);
+    });
+  });
+  return out;
+}
+const nomeArquivoSeguro = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w .()-]/g, '').replace(/\s+/g, ' ').trim();
+/** Janela "Exportar lançamentos": o que está na tela (mês e filtros) ou tudo o que a pessoa vê; Baixar Excel ou Compartilhar. */
+function folhaExportar() {
+  const F = ST.filtro, V = vista();
+  const naTela = filtrados(V.lanc), todos = V.lanc.filter(l => veTodos() || l.dono === eu());
+  const mesTxt = MES[+F.mes.slice(5) - 1].replace(/^./, c => c.toUpperCase()) + ' ' + F.mes.slice(0, 4);
+  const filtrosTxt = [veTodos() ? (F.quem === 'todos' ? 'Todos' : 'Meus') : '', F.plano ? planoNome(F.plano) : '', F.forma ? formaNome(F.forma) : '', F.q.trim() ? '“' + F.q.trim() + '”' : ''].filter(Boolean).join(' · ');
+  const prim = todos.reduce((a, l) => !a || l.data < a ? l.data : a, '');
+  const desde = prim ? MES[+prim.slice(5, 7) - 1] + ' de ' + prim.slice(0, 4) : '';
+  const qt = n => n + ' lançamento' + (n === 1 ? '' : 's');
+  const E = { qual: 'tela' };
+  const op = (k, t, s) => `<button type="button" class="ex-op" data-exq="${k}" aria-pressed="${E.qual === k}"><i aria-hidden="true"></i><span><b>${t}</b><small>${esc(s)}</small></span></button>`;
+  const podeComp = (() => { try { return !!(navigator.canShare && window.File && navigator.canShare({ files: [new File(['x'], 'a.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })] })); } catch (e) { return false; } })();
+  const f = abrirFolha(`<div class="folha-cab"><h3>Exportar lançamentos</h3></div><div class="folha-corpo det">
+    <span class="rot">O que exportar</span>
+    <div class="ex-lista" role="radiogroup" aria-label="O que exportar">${op('tela', 'Só o que está na tela', [mesTxt, filtrosTxt, qt(naTela.length)].filter(Boolean).join(' · '))}${op('todos', 'Todos os lançamentos', (desde ? 'Desde ' + desde + ' · ' : '') + qt(todos.length))}</div>
+    <span class="mini">Arquivo Excel (.xlsx) com data, descrição, plano, forma de pagamento, parcelas, valor e quem lançou. Conta dividida: uma linha por plano.</span>
+    <span class="mini" id="exErro" role="alert" style="color:var(--neg);font-weight:700"></span>
+    <button type="button" class="btn pri" id="exBaixar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg> Baixar Excel</button>
+    ${podeComp ? `<button type="button" class="btn sec" id="exComp"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg> Compartilhar</button>
+      <span class="mini" style="text-align:center">“Compartilhar” abre a janela do celular para mandar o arquivo pelo WhatsApp, e-mail ou salvar no Drive.</span>` : ''}</div>`);
+  f.querySelectorAll('[data-exq]').forEach(b => b.onclick = () => { E.qual = b.dataset.exq; f.querySelectorAll('[data-exq]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.exq === E.qual))); });
+  const gerar = () => {
+    const tela = E.qual === 'tela', ls = tela ? naTela : todos;
+    if (!ls.length) throw new Error('Nenhum lançamento para exportar.');
+    const nome = nomeArquivoSeguro('Lancamentos - ' + (tela ? mesTxt : 'todos') + ' - ' + hojeISO()) + '.xlsx';
+    const blob = xlsxSimples('Lançamentos', COLS_EXP, linhasExport(ls, tela ? F.plano : ''));
+    return { nome, blob, n: ls.length };
+  };
+  f.querySelector('#exBaixar').onclick = () => {
+    const erro = f.querySelector('#exErro'); erro.textContent = '';
+    try { const g = gerar(), url = URL.createObjectURL(g.blob), a = document.createElement('a');
+      a.href = url; a.download = g.nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      fecharFolha(); aviso('Excel baixado · ' + g.n + ' lançamento' + (g.n === 1 ? '' : 's')); }
+    catch (e) { erro.textContent = e.message || 'Não consegui gerar o arquivo.'; }
+  };
+  const c = f.querySelector('#exComp');
+  if (c) c.onclick = async () => {
+    const erro = f.querySelector('#exErro'); erro.textContent = '';
+    let g; try { g = gerar(); } catch (e) { return erro.textContent = e.message; }
+    try { await navigator.share({ files: [new File([g.blob], g.nome, { type: g.blob.type })], title: 'Lançamentos' }); fecharFolha(); }
+    catch (e) { if (e && e.name === 'AbortError') return; erro.textContent = 'Não deu para compartilhar daqui. Use “Baixar Excel”.'; }
+  };
+}
+
 function telaLista() {
   const F = ST.filtro, V = vista(), meses = mesesDe(V.lanc);
   if (!meses.includes(F.mes)) F.mes = meses[0];
@@ -530,7 +641,7 @@ function telaLista() {
       <button type="button" class="chip" id="fForma" aria-pressed="${!!F.forma}">${esc(fNome ? fNome.replace('Cartão de Crédito ', '').replace(/[()]/g, '') : 'Pagamento')} ▾</button>
     </div>
   </div>
-  <div class="resumo"><div><small>${ls.length} lançamento${ls.length === 1 ? '' : 's'}${F.plano ? ' · só a parte de ' + esc(planoNome(F.plano)) : ''}</small><b>${brl(tot)}</b></div>${ls.length ? `<button type="button" class="pp-btn" id="porPlano" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Por plano</button>` : `<small>${ST.online ? (veTodos() ? 'Lançamentos do app' : 'Seus lançamentos') : 'Cópia salva no celular'}</small>`}</div>
+  <div class="resumo"><div><small>${ls.length} lançamento${ls.length === 1 ? '' : 's'}${F.plano ? ' · só a parte de ' + esc(planoNome(F.plano)) : ''}</small><b>${brl(tot)}</b></div>${ls.length ? `<div class="acs"><button type="button" class="pp-btn ic" id="exportar" aria-haspopup="dialog" aria-label="Exportar lançamentos" title="Exportar lançamentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button><button type="button" class="pp-btn" id="porPlano" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Por plano</button></div>` : `<small>${ST.online ? (veTodos() ? 'Lançamentos do app' : 'Seus lançamentos') : 'Cópia salva no celular'}</small>`}</div>
   ${Object.keys(porDia).length ? Object.entries(porDia).map(([d, l]) => `<div class="dia"><span>${nomeDia(d)}</span><span>${brl(l.reduce((a, x) => a + valorFiltrado(x), 0))}</span></div>${l.map(x => `
     <button type="button" class="item" data-ver="${esc(x.id)}"><span class="av ${x.dono === eu() ? '' : 'g'}" title="${esc(x.usuario)}">${esc((x.usuario || '?')[0])}</span>
       <span class="txt"><b>${esc(x.desc)}</b><small>${esc(x.partes.map(p => planoNome(p.planoId) || p.plano).join(' + '))}${x.partes.length > 1 ? ' · dividida' : ''}</small><small>${esc(formaNome(x.formaId))}${x.parcelas > 1 ? ' · ' + x.parcelas + '×' : ''}</small></span>
@@ -543,6 +654,7 @@ function telaLista() {
   $('#fForma').onclick = async () => { const v = await escolher('Filtrar por pagamento', itensLista('forma', F.forma), F.forma, { limpar: 'Todas as formas' }); if (v == null) return; F.forma = v; tela(); };
   document.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => detalhe(vista().lanc.find(l => l.id === b.dataset.ver)));
   const pp = $('#porPlano'); if (pp) pp.onclick = folhaPorPlano;
+  const ex = $('#exportar'); if (ex) ex.onclick = folhaExportar;
 }
 const fotos = {};   // fotos já baixadas nesta abertura
 function detalhe(l) {

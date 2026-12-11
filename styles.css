@@ -424,3 +424,15 @@ input,select,textarea{font:inherit;color:inherit}
 .fx-tag{display:inline-block;white-space:nowrap;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:6px;margin-left:5px;vertical-align:1px;background:var(--gold-soft);color:#7A5410}
 .fx-tag.a{background:var(--neg-bg);color:var(--neg)}
 .fx-nota{text-align:center;margin:10px 8px 0}
+
+/* ---------- Exportar lançamentos ---------- */
+.resumo .acs{display:flex;gap:6px;align-items:center}
+.pp-btn.ic{padding:8px 10px}
+.ex-lista{display:flex;flex-direction:column;gap:8px}
+.ex-op{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:12px;align-items:center;width:100%;padding:12px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface)}
+.ex-op[aria-pressed="true"]{border-color:var(--navy);box-shadow:0 0 0 1px var(--navy)}
+.ex-op:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.ex-op b{display:block;font-size:14px;color:var(--navy)} .ex-op small{display:block;font-size:12px;color:var(--muted)}
+.ex-op i{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);flex:none;box-sizing:border-box}
+.ex-op[aria-pressed="true"] i{border:6px solid var(--navy)}
+#exBaixar,#exComp{display:flex;align-items:center;justify-content:center;gap:8px}
