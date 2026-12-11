@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '17';
+const APP_VERSAO = '18';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -1073,8 +1073,8 @@ const somaMes = (m, n) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 
 /** Movimentos de uma carteira (igual ao painel): o que não foi pago/recebido/feito conta na data prevista, ou hoje se já passou. */
 function movFluxo(F, k, H) {
   const ef = d => !d || d < H ? H : d, nome = id => ((F.carteiras.find(c => c.id === id) || {}).nome || '').replace('Sicoob ', ''), l = [];
-  F.contas.forEach(c => { if (c.cart === k) l.push({ data: c.pago || ef(c.venc), valor: -c.valor, desc: c.desc, real: !!c.pago, atras: !c.pago && c.venc < H, cart: k, tipo: 'conta' }); });
-  F.entradas.forEach(e => { if (e.cart === k) l.push({ data: e.rec || ef(e.data), valor: e.valor, desc: e.desc, real: !!e.rec, atras: !e.rec && e.data < H, cart: k, tipo: 'entrada' }); });
+  F.contas.forEach(c => { if (c.cart === k) l.push({ data: c.pago || ef(c.venc), valor: -c.valor, desc: c.desc, real: !!c.pago, atras: !c.pago && c.venc < H, quando: c.venc, cart: k, tipo: 'conta' }); });
+  F.entradas.forEach(e => { if (e.cart === k) l.push({ data: e.rec || ef(e.data), valor: e.valor, desc: e.desc, real: !!e.rec, atras: !e.rec && e.data < H, quando: e.data, cart: k, tipo: 'entrada' }); });
   F.transf.forEach(t => { const d = t.feita ? t.data : ef(t.data);
     if (t.de === k) l.push({ data: d, valor: -t.valor, desc: 'Transferência para ' + nome(t.para), real: t.feita, cart: k, tipo: 'transf' });
     if (t.para === k) l.push({ data: d, valor: t.valor, desc: 'Transferência de ' + nome(t.de), real: t.feita, cart: k, tipo: 'transf' }); });
@@ -1116,7 +1116,8 @@ function telaFluxo() {
         <div class="lin"><div><small>Ainda entra</small><b class="e">+ ${brl(aEntrar)}</b></div><div><small>Ainda sai</small><b class="s">− ${brl(aSair)}</b></div></div>
         <div class="lin"><div><small>Fim do mês</small><b${cls(R.fim)}>${brl(R.fim)}</b></div><div><small>Menor saldo</small><b${cls(R.menor.fim)}>${brl(R.menor.fim)}</b></div></div></div>
       ${R.menor.fim < 0 ? `<div class="fx-alerta" role="note">⚠ Em ${ddmm(R.menor.d)} o saldo previsto fica em ${brl(R.menor.fim)}.</div>` : ''}`;
-  const tag = m => m.real ? '' : m.atras ? '<span class="fx-tag a">atrasado</span>' : '<span class="fx-tag p">previsto</span>';
+  // atrasado: mostra a data em que venceu (conta) ou em que era previsto (entrada), com o dia da semana abreviado
+  const tag = m => m.real ? '' : m.atras ? `<span class="fx-tag a">atrasado${m.quando ? ` · ${m.tipo === 'entrada' ? 'prev.' : 'venc.'} ${ddmm(m.quando)} ${semDia(m.quando)}` : ''}</span>` : '<span class="fx-tag p">previsto</span>';
   const nomeCart = id => ((F.carteiras.find(c => c.id === id) || {}).nome || '').replace('Sicoob ', '');
   const dia = x => `<div class="fx-dia${x.d === H ? ' hoje' : ''}"><div class="c"><b>${ddmm(x.d)} · ${x.d === H ? 'hoje' : semDia(x.d)}</b><span class="sd${x.fim < 0 ? ' neg' : ''}">${brl(x.fim)}</span></div>
     ${x.itens.length ? x.itens.map(m => `<div class="it"><span>${esc(m.desc)}${tag(m)}${FV.cart ? '' : `<small>${esc(nomeCart(m.cart))}</small>`}</span><span class="v ${m.valor > 0 ? 've' : 'vs'}">${m.valor > 0 ? '+' : '−'} ${brl(Math.abs(m.valor))}</span></div>`).join('') : '<div class="it"><span class="mini">Sem movimento</span></div>'}</div>`;

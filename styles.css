@@ -421,6 +421,6 @@ input,select,textarea{font:inherit;color:inherit}
 .fx-dia .it small{display:block;color:var(--muted);font-size:11px}
 .fx-dia .it .v{white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
 .fx-dia .ve{color:var(--ok)} .fx-dia .vs{color:var(--neg)}
-.fx-tag{font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:6px;margin-left:5px;vertical-align:1px;background:var(--gold-soft);color:#7A5410}
+.fx-tag{display:inline-block;white-space:nowrap;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:6px;margin-left:5px;vertical-align:1px;background:var(--gold-soft);color:#7A5410}
 .fx-tag.a{background:var(--neg-bg);color:var(--neg)}
 .fx-nota{text-align:center;margin:10px 8px 0}
