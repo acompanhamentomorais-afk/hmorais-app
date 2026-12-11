@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '16';
+const APP_VERSAO = '17';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -300,12 +300,13 @@ function tela() {
   if (ST.aba === 'rel' && !(temRelatorios() || temRdv())) ST.aba = 'lista';
   if (ST.aba === 'dre' && !temDre()) ST.aba = 'lista';
   if (ST.aba === 'cart' && !temCarteira()) ST.aba = 'lista';
+  if (ST.aba === 'fluxo' && !temFluxo()) ST.aba = 'lista';
   if (!temDre() && ST.dre) { ST.dre = null; DV.per = ''; Object.keys(DREC).forEach(k => delete DREC[k]); guardar('dre'); }   // perdeu o acesso: o DRE sai do celular
   document.querySelectorAll('.abas [data-aba]').forEach(b => b.setAttribute('aria-current', b.dataset.aba === ST.aba ? 'page' : 'false'));
   const mais = $('#abaMais'); if (mais) mais.setAttribute('aria-current', ABAS_MAIS.includes(ST.aba) ? 'page' : 'false');
-  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : ST.aba === 'cart' ? 'Carteira' : 'Conta';
+  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : ST.aba === 'cart' ? 'Carteira' : ST.aba === 'fluxo' ? 'Fluxo de caixa' : 'Conta';
   $('#quem').textContent = ST.dados.usuario ? ST.dados.usuario.nome : '';
-  if (ST.aba === 'novo') telaNovo(); else if (ST.aba === 'lista') telaLista(); else if (ST.aba === 'pers') telaPers(); else if (ST.aba === 'rel') telaRel(); else if (ST.aba === 'dre') telaDre(); else if (ST.aba === 'cart') telaCarteira(); else telaConta();
+  if (ST.aba === 'novo') telaNovo(); else if (ST.aba === 'lista') telaLista(); else if (ST.aba === 'pers') telaPers(); else if (ST.aba === 'rel') telaRel(); else if (ST.aba === 'dre') telaDre(); else if (ST.aba === 'cart') telaCarteira(); else if (ST.aba === 'fluxo') telaFluxo(); else telaConta();
 }
 const faixaTeste = () => ST.dados.modoTeste ? '<div class="faixa" role="note"><span><b>Modo teste.</b> O que for lançado aqui fica no app e no painel, mas ainda não entra na conciliação nem na DRE.</span></div>' : '';
 
@@ -1005,14 +1006,15 @@ function telaConta() {
 
 /* ================================================================== */
 /* Menu "Mais": RDV, DRE, Personal e Conta (janela que sobe)            */
-const ABAS_MAIS = ['rel', 'dre', 'cart', 'pers', 'conta'];
+const ABAS_MAIS = ['rel', 'dre', 'cart', 'fluxo', 'pers', 'conta'];
 const temDre = () => ehAdmin();
 const IC_MAIS = {
   rel: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
   dre: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   pers: '<path d="M3 10v4M6 8v8M18 8v8M21 10v4M6 12h12"/>',
   conta: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
-  cart: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.3"/>'
+  cart: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.3"/>',
+  fluxo: '<path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/>'
 };
 const milCurto = c => { const v = c / 100, a = Math.abs(v); return a >= 1000 ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : v.toLocaleString('pt-BR', { maximumFractionDigits: 0 }); };
 /** O que aparece no "Mais" para esta pessoa, com um número de cada. */
@@ -1028,6 +1030,10 @@ function itensMais() {
     out.push({ aba: 'dre', t: 'DRE', s, cor: 'c2' });
   }
   if (temCarteira()) { const c = ST.dados.carteira.saldo; out.push({ aba: 'cart', t: 'Carteira', s: 'R$ ' + (c < 0 ? '−' : '') + milCurto(Math.abs(c)) + ' na mão', cor: 'c5' }); }
+  if (temFluxo()) {
+    let s = 'Saldo do mês'; try { const H = hojeISO(), R = diasDoFluxo(ST.dados.fluxo, H.slice(0, 7), '', H); s = 'Fim do mês R$ ' + (R.fim < 0 ? '−' : '') + milCurto(Math.abs(R.fim)); } catch (e) { }
+    out.push({ aba: 'fluxo', t: 'Fluxo', s, cor: 'c6' });
+  }
   if (temPersonal()) {
     let n = 0; try { const P = vista().pers; n = P.locais.filter(l => l.ativo).reduce((a, l) => a + resumoLocal(P, l.id).saldo, 0); } catch (e) { }
     out.push({ aba: 'pers', t: 'Personal', s: plural(n, 'aula', 'aulas'), cor: 'c3' });
@@ -1055,6 +1061,82 @@ const CV = { mes: '' };
 const temCarteira = () => !!(ST.dados && ST.dados.carteira);   // o servidor só manda a Carteira para quem tem a tela marcada em Usuários do App
 const sinalCart = m => (m.tipo === 'app' || m.tipo === 'ajuste_saida') ? -1 : 1;
 const ICCART = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.3"/></svg>';
+/* ================================================================== */
+/* Fluxo de caixa (só consulta): as carteiras do Contas a pagar do painel, dia a dia, com a mesma conta do painel */
+/* ================================================================== */
+const FV = { mes: '', cart: '', ant: false };
+const temFluxo = () => !!(ST.dados && ST.dados.fluxo && ST.dados.fluxo.carteiras);
+const SEMC = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const semDia = iso => SEMC[new Date(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)).getDay()];
+const diasNoMes = m => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+const somaMes = (m, n) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+/** Movimentos de uma carteira (igual ao painel): o que não foi pago/recebido/feito conta na data prevista, ou hoje se já passou. */
+function movFluxo(F, k, H) {
+  const ef = d => !d || d < H ? H : d, nome = id => ((F.carteiras.find(c => c.id === id) || {}).nome || '').replace('Sicoob ', ''), l = [];
+  F.contas.forEach(c => { if (c.cart === k) l.push({ data: c.pago || ef(c.venc), valor: -c.valor, desc: c.desc, real: !!c.pago, atras: !c.pago && c.venc < H, cart: k, tipo: 'conta' }); });
+  F.entradas.forEach(e => { if (e.cart === k) l.push({ data: e.rec || ef(e.data), valor: e.valor, desc: e.desc, real: !!e.rec, atras: !e.rec && e.data < H, cart: k, tipo: 'entrada' }); });
+  F.transf.forEach(t => { const d = t.feita ? t.data : ef(t.data);
+    if (t.de === k) l.push({ data: d, valor: -t.valor, desc: 'Transferência para ' + nome(t.para), real: t.feita, cart: k, tipo: 'transf' });
+    if (t.para === k) l.push({ data: d, valor: t.valor, desc: 'Transferência de ' + nome(t.de), real: t.feita, cart: k, tipo: 'transf' }); });
+  return l;
+}
+/** Dias do mês: saldo inicial, entradas, saídas e saldo no fim do dia (o fim de um dia é o início do seguinte). */
+function diasDoFluxo(F, mes, cart, H) {
+  const ks = cart ? [cart] : F.carteiras.map(c => c.id), ini1 = mes + '-01';
+  const todos = ks.map(k => ({ w: F.carteiras.find(c => c.id === k), mv: movFluxo(F, k, H) }));
+  let saldo = todos.reduce((a, x) => { let s = x.w.saldo; x.mv.forEach(m => { if (m.data >= x.w.data && m.data < ini1) s += m.valor; else if (m.data >= ini1 && m.data < x.w.data) s -= m.valor; }); return a + s; }, 0);
+  // com as duas carteiras juntas, a transferência entre elas se anula: não aparece
+  const itens = [].concat(...todos.map(x => x.mv)).filter(m => m.data.slice(0, 7) === mes && !(m.tipo === 'transf' && !cart));
+  const r = { dias: [], ini: saldo, menor: null };
+  for (let i = 1; i <= diasNoMes(mes); i++) {
+    const d = mes + '-' + String(i).padStart(2, '0'), doDia = itens.filter(m => m.data === d).sort((a, b) => b.valor - a.valor || a.desc.localeCompare(b.desc, 'pt-BR'));
+    const ent = doDia.filter(m => m.valor > 0).reduce((a, m) => a + m.valor, 0), sai = doDia.filter(m => m.valor < 0).reduce((a, m) => a - m.valor, 0);
+    const dia = { d, itens: doDia, ent, sai, ini: saldo, fim: saldo + ent - sai };
+    saldo = dia.fim; r.dias.push(dia);
+    if (d >= H && (r.menor == null || dia.fim < r.menor.fim)) r.menor = dia;
+  }
+  r.fim = saldo; return r;
+}
+function telaFluxo() {
+  const F = ST.dados.fluxo, H = hojeISO(), mesH = H.slice(0, 7), ini = (F.desde || H).slice(0, 7);
+  let ult = somaMes(mesH, 1); [...F.contas.map(c => c.venc), ...F.entradas.map(e => e.data), ...F.transf.map(t => t.data)].forEach(d => { if (d && d.slice(0, 7) > ult) ult = d.slice(0, 7); });
+  const meses = []; for (let m = ini < mesH ? ini : mesH; m <= ult && meses.length < 36; m = somaMes(m, 1)) meses.push(m);
+  if (!meses.includes(FV.mes)) FV.mes = mesH;
+  if (FV.cart && !F.carteiras.some(c => c.id === FV.cart)) FV.cart = '';
+  const R = diasDoFluxo(F, FV.mes, FV.cart, H), passado = FV.mes < mesH, atual = FV.mes === mesH;
+  const hojeD = R.dias.find(x => x.d === H);
+  const depois = R.dias.filter(x => passado ? false : atual ? x.d > H : true);
+  const aEntrar = depois.reduce((a, x) => a + x.ent, 0), aSair = depois.reduce((a, x) => a + x.sai, 0);
+  const tE = R.dias.reduce((a, x) => a + x.ent, 0), tS = R.dias.reduce((a, x) => a + x.sai, 0);
+  const cls = v => v < 0 ? ' class="s"' : '';
+  const card = passado
+    ? `<div class="fx-res"><small>Saldo no fim de ${esc(nomeMes(FV.mes).toLowerCase())}</small><span class="v">${brl(R.fim)}</span>
+        <div class="lin"><div><small>Entrou</small><b class="e">+ ${brl(tE)}</b></div><div><small>Saiu</small><b class="s">− ${brl(tS)}</b></div></div></div>`
+    : `<div class="fx-res"><small>${atual ? 'Saldo hoje · ' + ddmm(H) : 'Saldo no início do mês'}</small><span class="v">${brl(atual ? hojeD.fim : R.ini)}</span>
+        <div class="lin"><div><small>Ainda entra</small><b class="e">+ ${brl(aEntrar)}</b></div><div><small>Ainda sai</small><b class="s">− ${brl(aSair)}</b></div></div>
+        <div class="lin"><div><small>Fim do mês</small><b${cls(R.fim)}>${brl(R.fim)}</b></div><div><small>Menor saldo</small><b${cls(R.menor.fim)}>${brl(R.menor.fim)}</b></div></div></div>
+      ${R.menor.fim < 0 ? `<div class="fx-alerta" role="note">⚠ Em ${ddmm(R.menor.d)} o saldo previsto fica em ${brl(R.menor.fim)}.</div>` : ''}`;
+  const tag = m => m.real ? '' : m.atras ? '<span class="fx-tag a">atrasado</span>' : '<span class="fx-tag p">previsto</span>';
+  const nomeCart = id => ((F.carteiras.find(c => c.id === id) || {}).nome || '').replace('Sicoob ', '');
+  const dia = x => `<div class="fx-dia${x.d === H ? ' hoje' : ''}"><div class="c"><b>${ddmm(x.d)} · ${x.d === H ? 'hoje' : semDia(x.d)}</b><span class="sd${x.fim < 0 ? ' neg' : ''}">${brl(x.fim)}</span></div>
+    ${x.itens.length ? x.itens.map(m => `<div class="it"><span>${esc(m.desc)}${tag(m)}${FV.cart ? '' : `<small>${esc(nomeCart(m.cart))}</small>`}</span><span class="v ${m.valor > 0 ? 've' : 'vs'}">${m.valor > 0 ? '+' : '−'} ${brl(Math.abs(m.valor))}</span></div>`).join('') : '<div class="it"><span class="mini">Sem movimento</span></div>'}</div>`;
+  const vis = passado ? R.dias.filter(x => x.itens.length) : R.dias.filter(x => x.itens.length || x.d === H).filter(x => !atual || x.d >= H);
+  const ant = atual ? R.dias.filter(x => x.itens.length && x.d < H) : [];
+  const segs = [['', 'Duas carteiras']].concat(F.carteiras.map(c => [c.id, c.nome.replace('Sicoob ', '')]));
+  $('#corpo').innerHTML = `<div class="fx-top">
+      <div class="seg" role="group" aria-label="Carteira">${segs.map(([k, t]) => `<button type="button" data-fxc="${esc(k)}" aria-pressed="${FV.cart === k}">${esc(t)}</button>`).join('')}</div>
+      <div class="meses" id="fxMeses">${meses.map(m => `<button type="button" class="chip" data-fxm="${m}" aria-pressed="${m === FV.mes}">${MESC[+m.slice(5) - 1]}${m === FV.mes || m.slice(0, 4) !== mesH.slice(0, 4) ? ' ' + m.slice(0, 4) : ''}</button>`).join('')}</div></div>
+    ${card}
+    ${ant.length ? `<button type="button" class="btn sec fx-ant" id="fxAnt" aria-expanded="${FV.ant}">${FV.ant ? 'Esconder' : 'Ver'} dias anteriores (${ant.length})</button>${FV.ant ? ant.map(dia).join('') : ''}` : ''}
+    <p class="fx-sec">${passado ? 'Dias do mês' : atual ? 'Próximos dias' : 'Dias do mês'} · saldo no fim do dia</p>
+    ${vis.length ? vis.map(dia).join('') : '<div class="vazio">Nenhum movimento neste mês.</div>'}
+    <p class="mini fx-nota">Só para consulta: vem do Contas a pagar do painel. Do dia de hoje em diante é previsão; o que venceu e não foi pago conta como hoje.</p>`;
+  document.querySelectorAll('[data-fxc]').forEach(b => b.onclick = () => { FV.cart = b.dataset.fxc; telaFluxo(); });
+  document.querySelectorAll('[data-fxm]').forEach(b => b.onclick = () => { FV.mes = b.dataset.fxm; FV.ant = false; telaFluxo(); $('#corpo').scrollTop = 0; });
+  const a = $('#fxAnt'); if (a) a.onclick = () => { FV.ant = !FV.ant; telaFluxo(); };
+  const sel = $('#fxMeses [aria-pressed="true"]'); if (sel) sel.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
 function telaCarteira() {
   const C = ST.dados.carteira, hoje = hojeISO(), mesH = hoje.slice(0, 7), ini = C.desde.slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(CV.mes) || CV.mes > mesH || CV.mes < ini) CV.mes = mesH;

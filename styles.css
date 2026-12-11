@@ -397,3 +397,30 @@ input,select,textarea{font:inherit;color:inherit}
 .cart-cfbt{display:flex;flex-direction:column;gap:8px}
 .btn.perigo{border-color:var(--neg);color:var(--neg)}
 .dre-ch .lgimg{width:24px;height:24px;border-radius:7px;object-fit:contain;background:#fff;border:1px solid var(--line);display:block;flex:none}
+
+/* ---------- Fluxo de caixa (só consulta) ---------- */
+.mais-ic.c6{background:#E5F3F1;color:#1F6F5C}
+.fx-top{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.fx-res{background:var(--navy);color:#fff;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.fx-res small{color:#9FB0D6;font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.05em}
+.fx-res .v{font-family:var(--f-display);font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.fx-res .lin{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fx-res .lin div{background:rgba(255,255,255,.08);border-radius:12px;padding:8px 10px;min-width:0}
+.fx-res .lin b{display:block;font-size:15px;font-variant-numeric:tabular-nums}
+.fx-res .e{color:#7FD6A8} .fx-res .s{color:#FFB4A8}
+.fx-alerta{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:13px;font-weight:700;margin-top:10px}
+.fx-ant{width:100%;margin-top:12px}
+.fx-sec{font-size:11.5px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:14px 2px 6px}
+.fx-dia{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:8px}
+.fx-dia.hoje{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.fx-dia .c{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.fx-dia .c b{font-family:var(--f-display);font-size:14px;color:var(--navy)}
+.fx-dia .sd{font-weight:800;font-variant-numeric:tabular-nums;font-size:14px;white-space:nowrap} .fx-dia .sd.neg{color:var(--neg)}
+.fx-dia .it{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-size:13px;padding-top:6px}
+.fx-dia .it > span:first-child{min-width:0;overflow-wrap:anywhere}
+.fx-dia .it small{display:block;color:var(--muted);font-size:11px}
+.fx-dia .it .v{white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
+.fx-dia .ve{color:var(--ok)} .fx-dia .vs{color:var(--neg)}
+.fx-tag{font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:6px;margin-left:5px;vertical-align:1px;background:var(--gold-soft);color:#7A5410}
+.fx-tag.a{background:var(--neg-bg);color:var(--neg)}
+.fx-nota{text-align:center;margin:10px 8px 0}
