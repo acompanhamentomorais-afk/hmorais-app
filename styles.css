@@ -436,3 +436,10 @@ input,select,textarea{font:inherit;color:inherit}
 .ex-op i{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);flex:none;box-sizing:border-box}
 .ex-op[aria-pressed="true"] i{border:6px solid var(--navy)}
 #exBaixar,#exComp{display:flex;align-items:center;justify-content:center;gap:8px}
+
+/* ---------- Selo da forma de pagamento no avatar (logo do banco) ---------- */
+.item .av{position:relative}
+.av-selo{position:absolute;right:-7px;bottom:-6px;width:18px;height:18px;border-radius:6px;background:#fff;border:2px solid var(--surface);box-shadow:0 1px 2px rgba(11,31,77,.18);display:grid;place-items:center;overflow:hidden}
+.av-selo img{width:100%;height:100%;object-fit:contain;display:block}
+.av-selo.ic{color:#fff}.av-selo.ic svg{width:11px;height:11px}
+.av-selo.pix{background:#2E9E92}.av-selo.din{background:#4F7F32}

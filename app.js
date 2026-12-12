@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '19';
+const APP_VERSAO = '20';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -623,6 +623,18 @@ function folhaExportar() {
   };
 }
 
+/* Selo da forma de pagamento no avatar (v20): logo do banco (aba Bancos do painel), ou ícone para Pix e Dinheiro. Sem logo: sem selo. */
+const ICO_PIX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/></svg>';
+const ICO_DIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="18" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>';
+function seloForma(formaId) {
+  const B = ST.dados && ST.dados.bancos, nome = formaNome(formaId) || '';
+  const banco = B && B.forma && B.forma[formaId], src = banco && B.logos && B.logos[banco];
+  if (src && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/.test(src)) return `<span class="av-selo"><img src="${src}" alt=""></span>`;
+  if (/\bpix\b/i.test(nome)) return `<span class="av-selo ic pix">${ICO_PIX}</span>`;
+  if (/dinheiro/i.test(nome)) return `<span class="av-selo ic din">${ICO_DIN}</span>`;
+  return '';
+}
+
 function telaLista() {
   const F = ST.filtro, V = vista(), meses = mesesDe(V.lanc);
   if (!meses.includes(F.mes)) F.mes = meses[0];
@@ -643,7 +655,7 @@ function telaLista() {
   </div>
   <div class="resumo"><div><small>${ls.length} lançamento${ls.length === 1 ? '' : 's'}${F.plano ? ' · só a parte de ' + esc(planoNome(F.plano)) : ''}</small><b>${brl(tot)}</b></div>${ls.length ? `<div class="acs"><button type="button" class="pp-btn ic" id="exportar" aria-haspopup="dialog" aria-label="Exportar lançamentos" title="Exportar lançamentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button><button type="button" class="pp-btn" id="porPlano" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Por plano</button></div>` : `<small>${ST.online ? (veTodos() ? 'Lançamentos do app' : 'Seus lançamentos') : 'Cópia salva no celular'}</small>`}</div>
   ${Object.keys(porDia).length ? Object.entries(porDia).map(([d, l]) => `<div class="dia"><span>${nomeDia(d)}</span><span>${brl(l.reduce((a, x) => a + valorFiltrado(x), 0))}</span></div>${l.map(x => `
-    <button type="button" class="item" data-ver="${esc(x.id)}"><span class="av ${x.dono === eu() ? '' : 'g'}" title="${esc(x.usuario)}">${esc((x.usuario || '?')[0])}</span>
+    <button type="button" class="item" data-ver="${esc(x.id)}"><span class="av ${x.dono === eu() ? '' : 'g'}" title="${esc(x.usuario)}">${esc((x.usuario || '?')[0])}${seloForma(x.formaId)}</span>
       <span class="txt"><b>${esc(x.desc)}</b><small>${esc(x.partes.map(p => planoNome(p.planoId) || p.plano).join(' + '))}${x.partes.length > 1 ? ' · dividida' : ''}</small><small>${esc(formaNome(x.formaId))}${x.parcelas > 1 ? ' · ' + x.parcelas + '×' : ''}</small></span>
       <span class="dir"><b>${brl(valorFiltrado(x))}</b><br>${etiqueta(x)}</span></button>`).join('')}`).join('')
     : '<div class="vazio">Nenhum lançamento com esses filtros.</div>'}`;
