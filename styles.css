@@ -443,3 +443,11 @@ input,select,textarea{font:inherit;color:inherit}
 .av-selo img{width:100%;height:100%;object-fit:contain;display:block}
 .av-selo.ic{color:#fff}.av-selo.ic svg{width:11px;height:11px}
 .av-selo.pix{background:#2E9E92}.av-selo.din{background:#4F7F32}
+
+/* ---------- Gastos por forma de pagamento (v21) ---------- */
+.resumo{flex-wrap:wrap;gap:10px}.resumo>div:first-child b{white-space:nowrap}.resumo .acs{margin-left:auto}
+.fp-l1{align-items:center}.fp-l1 b{flex:1;min-width:0}
+.av-selo.fp-mk{position:static;flex:none;width:22px;height:22px;border-radius:7px;border:1px solid var(--line);box-shadow:none}
+.av-selo.fp-mk.ic{border-color:transparent}.av-selo.fp-mk.ic svg{width:13px;height:13px}
+.av-selo.fp-ini{background:var(--navy);color:#fff;border-color:transparent;font-size:9px;font-weight:800;letter-spacing:.02em}
+.fp-q{flex:none;font-size:11.5px;font-weight:800;color:var(--muted);background:var(--soft);border-radius:999px;padding:1px 8px;white-space:nowrap}

@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '20';
+const APP_VERSAO = '21';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -653,7 +653,7 @@ function telaLista() {
       <button type="button" class="chip" id="fForma" aria-pressed="${!!F.forma}">${esc(fNome ? fNome.replace('Cartão de Crédito ', '').replace(/[()]/g, '') : 'Pagamento')} ▾</button>
     </div>
   </div>
-  <div class="resumo"><div><small>${ls.length} lançamento${ls.length === 1 ? '' : 's'}${F.plano ? ' · só a parte de ' + esc(planoNome(F.plano)) : ''}</small><b>${brl(tot)}</b></div>${ls.length ? `<div class="acs"><button type="button" class="pp-btn ic" id="exportar" aria-haspopup="dialog" aria-label="Exportar lançamentos" title="Exportar lançamentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button><button type="button" class="pp-btn" id="porPlano" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Por plano</button></div>` : `<small>${ST.online ? (veTodos() ? 'Lançamentos do app' : 'Seus lançamentos') : 'Cópia salva no celular'}</small>`}</div>
+  <div class="resumo"><div><small>${ls.length} lançamento${ls.length === 1 ? '' : 's'}${F.plano ? ' · só a parte de ' + esc(planoNome(F.plano)) : ''}</small><b>${brl(tot)}</b></div>${ls.length ? `<div class="acs"><button type="button" class="pp-btn ic" id="exportar" aria-haspopup="dialog" aria-label="Exportar lançamentos" title="Exportar lançamentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button><button type="button" class="pp-btn" id="porPlano" aria-haspopup="dialog" aria-label="Gastos por plano"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Plano</button><button type="button" class="pp-btn" id="porForma" aria-haspopup="dialog" aria-label="Gastos por forma de pagamento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg>Pagamento</button></div>` : `<small>${ST.online ? (veTodos() ? 'Lançamentos do app' : 'Seus lançamentos') : 'Cópia salva no celular'}</small>`}</div>
   ${Object.keys(porDia).length ? Object.entries(porDia).map(([d, l]) => `<div class="dia"><span>${nomeDia(d)}</span><span>${brl(l.reduce((a, x) => a + valorFiltrado(x), 0))}</span></div>${l.map(x => `
     <button type="button" class="item" data-ver="${esc(x.id)}"><span class="av ${x.dono === eu() ? '' : 'g'}" title="${esc(x.usuario)}">${esc((x.usuario || '?')[0])}${seloForma(x.formaId)}</span>
       <span class="txt"><b>${esc(x.desc)}</b><small>${esc(x.partes.map(p => planoNome(p.planoId) || p.plano).join(' + '))}${x.partes.length > 1 ? ' · dividida' : ''}</small><small>${esc(formaNome(x.formaId))}${x.parcelas > 1 ? ' · ' + x.parcelas + '×' : ''}</small></span>
@@ -666,6 +666,7 @@ function telaLista() {
   $('#fForma').onclick = async () => { const v = await escolher('Filtrar por pagamento', itensLista('forma', F.forma), F.forma, { limpar: 'Todas as formas' }); if (v == null) return; F.forma = v; tela(); };
   document.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => detalhe(vista().lanc.find(l => l.id === b.dataset.ver)));
   const pp = $('#porPlano'); if (pp) pp.onclick = folhaPorPlano;
+  const pf = $('#porForma'); if (pf) pf.onclick = folhaPorForma;
   const ex = $('#exportar'); if (ex) ex.onclick = folhaExportar;
 }
 const fotos = {};   // fotos já baixadas nesta abertura
@@ -841,6 +842,51 @@ function folhaPorPlano() {
   };
   f.querySelectorAll('[data-ppm]').forEach(b => b.onclick = () => { PP.modo = b.dataset.ppm; f.querySelectorAll('[data-ppm]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); pinta(); });
   PP.todos = false; pinta();
+}
+
+/* ---------- Gastos por forma de pagamento (v21): quantidade e valor do mês por forma, mesmo jeito do "Por plano" ---------- */
+const PF = { modo: 'brl', todos: false };
+const formaPgCurta = id => (formaNome(id) || '').replace('Cartão de Crédito ', '').replace(/[()]/g, '');
+/** Soma por forma dos lançamentos que estão na tela (mês, Todos/Meus, busca e plano; o filtro de forma é ignorado). Com filtro de plano, conta só a parte daquele plano. */
+function gastosPorForma() {
+  const F = ST.filtro, guarda = F.forma; F.forma = '';
+  const ls = filtrados(vista().lanc); F.forma = guarda;
+  const g = {};
+  ls.forEach(l => { const k = l.formaId || ''; const x = g[k] = g[k] || { id: k, nome: k ? (formaPgCurta(k) || 'Forma ' + k) : 'Sem forma de pagamento', valor: 0, n: 0 }; x.valor += valorFiltrado(l); x.n++; });
+  const lista = Object.values(g).sort((a, b) => b.valor - a.valor || b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'));
+  return { lista, total: lista.reduce((a, x) => a + x.valor, 0), nLanc: ls.length };
+}
+/** Marcador da forma na lista: logo do banco, ícone de Pix/Dinheiro, ou as iniciais. */
+function marcaForma(x) {
+  const s = x.id ? seloForma(x.id) : '';
+  if (s) return s.replace('class="av-selo', 'class="av-selo fp-mk');
+  const pal = x.nome.replace(/[^A-Za-zÀ-ú0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean), ini = ((pal.length > 1 ? pal[0][0] + pal[1][0] : (pal[0] || '?').slice(0, 2)) || '?').toUpperCase();
+  return `<span class="av-selo fp-mk fp-ini" aria-hidden="true">${esc(ini)}</span>`;
+}
+function folhaPorForma() {
+  const D = gastosPorForma(), F = ST.filtro, mesTxt = MES[+F.mes.slice(5) - 1].replace(/^./, c => c.toUpperCase()) + ' ' + F.mes.slice(0, 4);
+  const filtrosTxt = [veTodos() ? (F.quem === 'todos' ? 'Todos' : 'Meus') : 'Seus lançamentos', F.plano ? planoNome(F.plano) : '', F.q.trim() ? '“' + F.q.trim() + '”' : ''].filter(Boolean).join(' · ');
+  const f = abrirFolha(`<div class="folha-cab pp-cab"><h3>Gastos por pagamento<small>${esc(mesTxt)} · ${esc(filtrosTxt)}</small></h3>
+      <div class="seg pp-seg" role="group" aria-label="Mostrar valores em"><button type="button" data-pfm="brl" aria-pressed="${PF.modo === 'brl'}">R$</button><button type="button" data-pfm="pct" aria-pressed="${PF.modo === 'pct'}">%</button></div></div>
+    <div class="folha-corpo pp-corpo" id="pfCorpo"></div>`);
+  const pinta = () => {
+    const max = D.lista.length && D.lista[0].valor > 0 ? D.lista[0].valor : 1, vis = PF.todos ? D.lista : D.lista.slice(0, 8);
+    f.querySelector('#pfCorpo').innerHTML = `<div class="pp-hero"><b>${brl(D.total)}</b><span>${D.lista.length} forma${D.lista.length === 1 ? '' : 's'}<br>${D.nLanc} lançamento${D.nLanc === 1 ? '' : 's'}</span></div>
+      ${vis.map((x, i) => `<button type="button" class="pp-linha${i < 3 ? ' top' : ''}" aria-expanded="false" data-pfi="${i}">
+        <span class="pp-l1 fp-l1">${marcaForma(x)}<b>${esc(x.nome)}</b><span class="fp-q" title="${x.n} lançamento${x.n === 1 ? '' : 's'}">${x.n}×</span><span>${PF.modo === 'pct' ? pctTxt(x.valor, D.total) : brl(x.valor)}<em>${PF.modo === 'pct' ? brlInt(x.valor) : pctTxt(x.valor, D.total)}</em></span></span>
+        <span class="pp-trilho" aria-hidden="true"><i style="width:${Math.max(1.5, Math.max(0, x.valor) / max * 100)}%;animation-delay:${reduz() ? 0 : i * 40}ms"></i></span>
+        <span class="pp-det"><span>${x.n} lançamento${x.n === 1 ? '' : 's'} · média ${brl(Math.round(x.valor / x.n))}</span>${x.id ? `<span class="pp-ver" data-pfver="${esc(x.id)}">Ver lançamentos ›</span>` : ''}</span></button>`).join('')}
+      ${!PF.todos && D.lista.length > 8 ? `<button type="button" class="pp-mais" id="pfMais">Ver mais ${D.lista.length - 8} forma${D.lista.length - 8 === 1 ? '' : 's'}</button>` : ''}
+      <p class="mini" style="text-align:center;margin:12px 0 0">${F.plano ? 'Com o filtro de plano, conta só a parte desse plano.' : 'Toque numa forma para ver a média e os lançamentos dela.'}</p>`;
+    f.querySelectorAll('.pp-linha').forEach(b => b.onclick = e => {
+      const ver = e.target.closest('[data-pfver]');
+      if (ver) { ST.filtro.forma = ver.dataset.pfver; folhaFim = null; fecharFolha(); tela(); $('#corpo').scrollTop = 0; return; }
+      const ab = b.getAttribute('aria-expanded') === 'true'; f.querySelectorAll('.pp-linha').forEach(x => x.setAttribute('aria-expanded', 'false')); b.setAttribute('aria-expanded', String(!ab));
+    });
+    const m = f.querySelector('#pfMais'); if (m) m.onclick = () => { PF.todos = true; pinta(); };
+  };
+  f.querySelectorAll('[data-pfm]').forEach(b => b.onclick = () => { PF.modo = b.dataset.pfm; f.querySelectorAll('[data-pfm]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); pinta(); });
+  PF.todos = false; pinta();
 }
 
 /* ---------- Relatórios Farid (despesas de viagem por unidade e verba diretor) ---------- */
