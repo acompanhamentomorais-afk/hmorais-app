@@ -461,3 +461,33 @@ html,body{overflow:hidden;overscroll-behavior:none}
 .kb .folha{max-height:calc(100% - 12px)}
 /* iPhone: campo com letra menor que 16px faz o Safari dar zoom ao tocar (e a tela ficava cortada à direita) */
 @supports (-webkit-touch-callout:none){input,select,textarea{font-size:16px}}
+
+/* ---------- Logo antes da forma de pagamento (v23) ---------- */
+.lgf{width:28px;height:28px;border-radius:8px;flex:none;object-fit:cover;border:1px solid var(--line);background:#fff;display:inline-grid;place-items:center;box-sizing:border-box;overflow:hidden}
+.lgf.ic{border-color:transparent;color:#fff}.lgf.ic svg{width:15px;height:15px}
+.lgf.pix{background:#2E9E92}.lgf.din{background:#4F7F32}.lgf.gen{background:var(--soft);color:var(--muted)}
+.opc .opc-t{flex:1;min-width:0}
+.sel .lgf{width:26px;height:26px}.sel span.lgf{flex:none;padding:0}.sel .lgf svg{width:14px;height:14px;color:inherit}
+
+/* ---------- Pix parcelado (v23) ---------- */
+.pp-sec{border:1.5px solid color-mix(in srgb,#2E9E92 45%,var(--line));background:color-mix(in srgb,#2E9E92 6%,var(--surface));border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.pp-sec .tit{display:flex;align-items:center;gap:8px;font-weight:800;color:var(--navy);font-size:14px}.pp-sec .tit .lgf{width:24px;height:24px}
+.pp-ent{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:10px;display:flex;flex-direction:column;gap:8px}
+.pp-dois{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pp-in{box-sizing:border-box;width:100%;min-height:44px;padding:9px 11px;border-radius:12px;border:1px solid var(--line-2);background:var(--surface);font:inherit;font-weight:700;color:var(--fg)}
+.pp-lista{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.pp-lista .r{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:10px;padding:9px 11px;border-bottom:1px solid var(--line);font-size:14px}
+.pp-lista button.r{cursor:pointer}.pp-lista button.r:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.pp-lista .r:last-child{border-bottom:0}
+.pp-lista .n{font-size:11.5px;font-weight:800;color:var(--muted);width:34px;flex:none}
+.pp-lista .d{flex:1;min-width:0}.pp-lista .d small{color:var(--muted);font-weight:600}
+.pp-lista .v{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}.pp-lista .v.neg{color:var(--neg)}
+.pp-lista .r.ent{background:color-mix(in srgb,#2E9E92 7%,var(--surface))}
+.pp-lista .r.paga{color:var(--muted)}.pp-lista .r.paga .ed{color:var(--ok);font-weight:800}
+.pp-lista .ed{color:var(--muted);font-size:13px;width:14px;text-align:center;flex:none}
+.pp-tot{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13.5px;font-weight:700;color:#1F6E66;background:color-mix(in srgb,#2E9E92 12%,var(--surface));border-radius:10px;padding:8px 11px;margin-top:8px}
+.pp-tot.dif{color:var(--warn);background:var(--warn-bg)}
+.pp-tot button{all:unset;cursor:pointer;font-weight:800;text-decoration:underline;white-space:nowrap}
+.pp-mini{font-size:12.5px;color:var(--muted);line-height:1.35}
+.pp-acoes{display:flex;gap:8px}.pp-acoes .btn{flex:1}
+.fx-tag.pp{background:color-mix(in srgb,#2E9E92 14%,transparent);color:#1F6E66}

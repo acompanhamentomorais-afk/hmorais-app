@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '22';
+const APP_VERSAO = '23';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -71,7 +71,8 @@ function vista() {
     return Object.assign({}, antes, {
       id: x.id, data: x.data, usuario: antes.usuario || (ST.dados && ST.dados.usuario && ST.dados.usuario.nome) || '', dono: antes.dono || eu(), valor: x.valor, desc: x.desc, estabId: x.estabId || '', formaId: x.formaId,
       parcelas: x.parcelas || 1, obs: x.obs || '', fotoId: x.tirarFoto ? '' : antes.fotoId, miniatura: op.miniatura || (x.tirarFoto ? '' : antes.miniatura),
-      partes: x.partes.map(p => Object.assign({ plano: (planoPorId(p.planoId) || {}).nome || '' }, p)), status: marca.status, erro: marca.erro || '', envio: op.envio
+      partes: x.partes.map(p => Object.assign({ plano: (planoPorId(p.planoId) || {}).nome || '' }, p)), status: marca.status, erro: marca.erro || '', envio: op.envio,
+      pp: x.pp ? Object.assign({}, x.pp, { pagas: (antes.pp || {}).pagas || {} }) : null
     });
   };
   const aplica = (op, marca) => {
@@ -311,6 +312,103 @@ function tela() {
 const faixaTeste = () => ST.dados.modoTeste ? '<div class="faixa" role="note"><span><b>Modo teste.</b> O que for lançado aqui fica no app e no painel, mas ainda não entra na conciliação nem na DRE.</span></div>' : '';
 
 /* ---------- formulário de lançamento ---------- */
+/* ---------- Pix parcelado (v23) ----------
+   "Entrada + Pix Parcelado": entrada com qualquer outra forma + o restante em parcelas no Pix. "Pix Parcelado": só as parcelas.
+   R.pp = {ent: {v, d 'aaaa-mm-ddThh:mm', f, n}, cart, n, venc1 'aaaa-mm-dd', par: [{d, v}], pagas: {k: data}}. As parcelas viram contas no
+   Contas a pagar (painel) e aparecem no Fluxo de caixa; parcela já paga não muda. Só para quem vê o Fluxo (ou administrador). */
+const PP_ENT = 'PIXPARC-ENT', PP_SO = 'PIXPARC';
+const ehPP = id => id === PP_ENT || id === PP_SO;
+const podePP = () => ehAdmin() || !!(ST.dados && ST.dados.usuario && ST.dados.usuario.fluxo);
+const itensForma = (atual, semPP) => itensLista('forma', atual).filter(x => !ehPP(x.v) || (!semPP && x.v === atual) || (!semPP && podePP()));
+/** Soma k meses a uma data, mantendo o dia (31/01 + 1 → 28/02). */
+const somaMesDia = (iso, k) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1 + k, d = +iso.slice(8, 10), a = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12, ult = new Date(a, mm + 1, 0).getDate(); return a + '-' + String(mm + 1).padStart(2, '0') + '-' + String(Math.min(d, ult)).padStart(2, '0'); };
+function ppNovo() {
+  let cart = 'hm'; try { cart = localStorage.getItem('hm-pp-cart') || 'hm'; } catch (e) { }
+  const d = R.data || agoraLocal();
+  return { ent: { v: 0, d, f: '', n: 1 }, cart, n: 1, venc1: somaMesDia(d.slice(0, 10), 1), par: [], pagas: {} };
+}
+/** Refaz as parcelas que não foram pagas: o que falta dividido igual (o centavo que sobra vai na última) e uma por mês a partir do 1º vencimento. */
+function ppGerar() {
+  const P = R.pp, pg = P.pagas || {}, rest = R.valor - (R.formaId === PP_ENT ? (P.ent.v || 0) : 0);
+  P.n = Math.max(P.n || 1, 1, ...Object.keys(pg).map(Number));
+  const fixas = {}; let somaPg = 0; Object.keys(pg).forEach(k => { const p = P.par[k - 1]; if (p) { fixas[k] = p; somaPg += p.v; } });
+  const livres = []; for (let k = 1; k <= P.n; k++) if (!fixas[k]) livres.push(k);
+  const falta = rest - somaPg, base = livres.length ? Math.floor(falta / livres.length) : 0, sobra = falta - base * livres.length;
+  P.par = Array.from({ length: P.n }, (_, i) => fixas[i + 1] || { d: somaMesDia(P.venc1, i), v: base + (i + 1 === livres[livres.length - 1] ? sobra : 0) });
+}
+const ppSoma = () => (R.formaId === PP_ENT ? (R.pp.ent.v || 0) : 0) + R.pp.par.reduce((a, p) => a + (p.v || 0), 0);
+const ppIguais = P => P.par.length && P.par.every(p => p.v === P.par[0].v);
+const ppResumo = P => ppIguais(P) ? `${P.par.length}× de ${brl(P.par[0].v)}` : `${P.par.length} parcelas`;
+/** Bloco "Entrada e parcelas" do formulário. */
+function blocoPP() {
+  const P = R.pp, comEnt = R.formaId === PP_ENT, fe = formaNome(P.ent.f), cred = ehCredito(fe);
+  return `<div class="pp-sec" id="ppBox">
+    <div class="tit">${iconeForma(R.formaId)}<span>${comEnt ? 'Entrada e parcelas' : 'Parcelas no Pix'}</span></div>
+    ${comEnt ? `<div class="pp-ent">
+      <div class="pp-dois"><div class="campo"><label class="rot" for="ppEnt">Entrada</label><input class="pp-in" id="ppEnt" inputmode="numeric" value="${brl(P.ent.v)}"></div>
+        <div class="campo"><label class="rot" for="ppEntD">Paga em</label><input type="date" class="pp-in" id="ppEntD" value="${esc(P.ent.d.slice(0, 10))}"></div></div>
+      <div class="campo"><span class="rot">Forma de pagamento da entrada</span><button type="button" class="sel" id="ppEntF" aria-haspopup="dialog">${iconeForma(P.ent.f)}<span class="${fe ? '' : 'vazio'}">${esc(fe || 'Escolher')}</span>${CHEV}</button></div>
+      ${cred ? `<div class="campo"><span class="rot">Parcelas da entrada no cartão</span><div class="passo"><button type="button" id="ppEm" aria-label="Menos parcelas na entrada">−</button><b id="ppEt">${P.ent.n}× de ${brl(Math.round((P.ent.v || 0) / P.ent.n))}</b><button type="button" id="ppEM" aria-label="Mais parcelas na entrada">+</button></div></div>` : ''}
+    </div>` : ''}
+    <div class="campo"><span class="rot">Parcelas ${comEnt ? 'do restante ' : ''}no Pix</span><div class="passo"><button type="button" id="ppNm" aria-label="Menos parcelas">−</button><b id="ppNt">${ppResumo(P)}</b><button type="button" id="ppNM" aria-label="Mais parcelas">+</button></div></div>
+    <div class="campo"><label class="rot" for="ppV1">1º vencimento · depois, todo mês no mesmo dia</label><input type="date" class="pp-in" id="ppV1" value="${esc(P.venc1)}"></div>
+    <div class="campo"><span class="rot">Carteira que paga</span><div class="seg" role="group" aria-label="Carteira que paga">${[['hm', 'Sicoob H Morais'], ['pes', 'Sicoob Pessoal']].map(([k, t]) => `<button type="button" data-ppc="${k}" aria-pressed="${P.cart === k}">${t}</button>`).join('')}</div></div>
+    <div id="ppLista">${listaPP()}</div>
+    <div class="pp-mini">Toque numa parcela para mudar o valor ou a data. Mudar o número de parcelas, o 1º vencimento${comEnt ? ', a entrada' : ''} ou o total refaz as parcelas que não foram pagas. Elas entram no Contas a pagar e aparecem no Fluxo de caixa.</div>
+  </div>`;
+}
+function listaPP() {
+  const P = R.pp, comEnt = R.formaId === PP_ENT, fe = formaNome(P.ent.f), pg = P.pagas || {}, dif = R.valor - ppSoma();
+  return `<div class="pp-lista">${comEnt ? `<div class="r ent"><span class="n">Entr.</span><span class="d">${ddmmaaaa(P.ent.d.slice(0, 10))} <small>· ${esc(fe ? formaPgCurta(P.ent.f) + (ehCredito(fe) ? ' · ' + P.ent.n + '×' : '') : 'escolha a forma')}</small></span><span class="v">${brl(P.ent.v || 0)}</span></div>` : ''}
+    ${P.par.map((p, i) => pg[i + 1] ? `<div class="r paga"><span class="n">${i + 1}/${P.n}</span><span class="d">${ddmmaaaa(p.d)} <small>· paga em ${ddmm(pg[i + 1])}</small></span><span class="v">${brl(p.v)}</span><span class="ed" aria-hidden="true">✓</span></div>`
+      : `<button type="button" class="r" data-ppi="${i}" aria-label="Parcela ${i + 1}: ${ddmmaaaa(p.d)}, ${brl(p.v)}. Toque para alterar"><span class="n">${i + 1}/${P.n}</span><span class="d">${ddmmaaaa(p.d)} <small>· ${semDia(p.d)}</small></span><span class="v${p.v > 0 ? '' : ' neg'}">${brl(p.v)}</span><span class="ed" aria-hidden="true">✎</span></button>`).join('')}</div>
+    <div class="pp-tot${dif ? ' dif' : ''}" role="status">${dif === 0 ? `<span>${comEnt ? 'Entrada ' + brl(P.ent.v || 0) + ' + ' : ''}${ppResumo(P)}</span><span>= ${brl(R.valor)} ✓</span>`
+      : `<span>${dif > 0 ? 'Faltam ' : 'Passou '}${brl(Math.abs(dif))} para fechar ${brl(R.valor)}</span><button type="button" id="ppAj">Ajustar última</button>`}</div>`;
+}
+/** Atualiza só a lista e os totais (sem redesenhar os campos: não perde o que está sendo digitado). */
+function pintaListaPP() {
+  const L = $('#ppLista'); if (!L) return;
+  L.innerHTML = listaPP(); const t = $('#ppNt'); if (t) t.textContent = ppResumo(R.pp);
+  const et = $('#ppEt'); if (et) et.textContent = `${R.pp.ent.n}× de ${brl(Math.round((R.pp.ent.v || 0) / R.pp.ent.n))}`;
+  ligarListaPP();
+}
+function ligarListaPP() {
+  const aj = $('#ppAj');
+  if (aj) aj.onclick = () => { const P = R.pp, pg = P.pagas || {}, dif = R.valor - ppSoma(); for (let i = P.par.length - 1; i >= 0; i--) if (!pg[i + 1]) { if (P.par[i].v + dif > 0) { P.par[i].v += dif; salvaRascunho(); pintaListaPP(); } else aviso('A última parcela ficaria sem valor. Ajuste as parcelas.', true); return; } };
+  document.querySelectorAll('[data-ppi]').forEach(b => b.onclick = () => editarParcelaPP(+b.dataset.ppi));
+}
+function editarParcelaPP(i) {
+  const P = R.pp, p = P.par[i];
+  const f = abrirFolha(`<div class="folha-cab"><h3>Parcela ${i + 1} de ${P.n}<small>${esc(R.desc || 'Compra')} · ${brl(R.valor)}</small></h3></div><div class="folha-corpo" style="display:flex;flex-direction:column;gap:12px">
+    <div class="pp-dois"><div class="campo"><label class="rot" for="ppPd">Vencimento</label><input type="date" class="pp-in" id="ppPd" value="${esc(p.d)}"></div>
+      <div class="campo"><label class="rot" for="ppPv">Valor</label><input class="pp-in" id="ppPv" inputmode="numeric" value="${brl(p.v)}"></div></div>
+    <span class="mini" id="ppPe" role="alert" style="color:var(--neg);font-weight:700"></span>
+    <div class="pp-acoes"><button type="button" class="btn sec" id="ppPc">Cancelar</button><button type="button" class="btn pri" id="ppPs">Salvar parcela</button></div></div>`);
+  let v = p.v; dinheiro(f.querySelector('#ppPv'), c => { v = c; });
+  f.querySelector('#ppPc').onclick = () => fecharFolha();
+  f.querySelector('#ppPs').onclick = () => {
+    const d = f.querySelector('#ppPd').value, e = f.querySelector('#ppPe');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return e.textContent = 'Informe a data.';
+    if (!(v > 0)) return e.textContent = 'Informe o valor.';
+    if ((i > 0 && d < P.par[i - 1].d) || (i < P.par.length - 1 && d > P.par[i + 1].d)) return e.textContent = 'A data precisa ficar entre a parcela anterior e a seguinte.';
+    P.par[i] = { d, v }; if (i === 0) P.venc1 = d; salvaRascunho(); fecharFolha(); const c = $('#ppV1'); if (c) c.value = P.venc1; pintaListaPP();
+  };
+}
+function ligarPP() {
+  const P = R.pp; if (!P || !$('#ppBox')) return;
+  const refaz = () => { ppGerar(); salvaRascunho(); pintaListaPP(); };
+  const ent = $('#ppEnt'); if (ent) dinheiro(ent, c => { P.ent.v = c; refaz(); });
+  const ed = $('#ppEntD'); if (ed) ed.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(ed.value)) { P.ent.d = ed.value + (P.ent.d.slice(10) || 'T12:00'); salvaRascunho(); pintaListaPP(); } };
+  const ef = $('#ppEntF'); if (ef) ef.onclick = async () => { const v = await escolher('Forma de pagamento da entrada', itensForma(P.ent.f, true), P.ent.f, { recentes: formasRecentes().filter(x => !ehPP(x)), rotuloRecentes: 'Usadas recentemente', rotuloTodos: 'Todas', icone: iconeForma }); if (v == null) return; P.ent.f = v; if (!ehCredito(formaNome(v))) P.ent.n = 1; salvaRascunho(); tela(); };
+  const em = $('#ppEm'), eM = $('#ppEM');
+  if (em) { em.onclick = () => { P.ent.n = Math.max(1, P.ent.n - 1); salvaRascunho(); pintaListaPP(); }; eM.onclick = () => { P.ent.n = Math.min(24, P.ent.n + 1); salvaRascunho(); pintaListaPP(); }; }
+  const minN = Math.max(1, ...Object.keys(P.pagas || {}).map(Number));
+  $('#ppNm').onclick = () => { if (P.n > minN) { P.n--; refaz(); } else if (minN > 1) aviso('Já há parcelas pagas: não dá para ter menos de ' + minN + '.', true); };
+  $('#ppNM').onclick = () => { if (P.n < 60) { P.n++; refaz(); } };
+  const v1 = $('#ppV1'); v1.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(v1.value)) { P.venc1 = v1.value; refaz(); } };
+  document.querySelectorAll('[data-ppc]').forEach(b => b.onclick = () => { P.cart = b.dataset.ppc; document.querySelectorAll('[data-ppc]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); salvaRascunho(); });
+  ligarListaPP();
+}
 const novoRascunho = () => ({ id: null, versao: null, data: agoraLocal(), valor: 0, desc: '', estabId: '', formaId: '', parcelas: 1, obs: '', foto: null, miniatura: null, fotoId: '', tirarFoto: false, dividir: false, partes: [parteVazia()] });
 const parteVazia = () => ({ planoId: '', valor: 0, viagemId: '', unidadeId: '', verba: false, valorVerba: 0, fazendaId: '' });
 const somaPartes = () => R.partes.reduce((a, p) => a + (p.valor || 0), 0);
@@ -353,7 +451,8 @@ function telaNovo() {
     </div>
   </div>
   <div class="cartao">
-    <div class="campo"><span class="rot">Forma de pagamento</span><button type="button" class="sel" id="forma" aria-haspopup="dialog"><span class="${forma ? '' : 'vazio'}">${esc(forma || 'Escolher')}</span>${CHEV}</button></div>
+    <div class="campo"><span class="rot">Forma de pagamento</span><button type="button" class="sel" id="forma" aria-haspopup="dialog">${iconeForma(R.formaId)}<span class="${forma ? '' : 'vazio'}">${esc(forma || 'Escolher')}</span>${CHEV}</button></div>
+    ${ehPP(R.formaId) && R.pp ? blocoPP() : ''}
     ${ehCredito(forma) ? `<div class="campo"><span class="rot">Parcelas</span><div class="passo"><button type="button" id="pmenos" aria-label="Menos parcelas">−</button><b id="parcTxt">${txtParc()}</b><button type="button" id="pmais" aria-label="Mais parcelas">+</button></div></div>` : ''}
     <div class="campo"><span class="rot">Estabelecimento</span><button type="button" class="sel" id="estab" aria-haspopup="dialog"><span class="${R.estabId ? '' : 'vazio'}">${esc(nomeOpcao('estabelecimento', R.estabId) || 'Escolher (opcional)')}</span>${CHEV}</button></div>
     <div class="campo"><label class="rot" for="data">Data e hora</label><input type="datetime-local" id="data" value="${esc(R.data)}"></div>
@@ -388,7 +487,7 @@ function dinheiro(el, set) {
 function ligarNovo() {
   const ref = () => { salvaRascunho(); tela(); };
   if (R.dre) { const cd = $('#cancelarDre'); if (cd) cd.onclick = () => sairDaDre(); }
-  if (!R.dre) dinheiro($('#valor'), c => { R.valor = c; if (!R.dividir) R.partes[0].valor = c; salvaRascunho(); atualizarResto(); });
+  if (!R.dre) dinheiro($('#valor'), c => { R.valor = c; if (!R.dividir) R.partes[0].valor = c; if (ehPP(R.formaId) && R.pp) { ppGerar(); pintaListaPP(); } salvaRascunho(); atualizarResto(); });
   $('#desc').oninput = e => { R.desc = e.target.value; salvaRascunho(); };
   $('#obs').oninput = e => { R.obs = e.target.value; salvaRascunho(); };
   $('#data').onchange = e => { R.data = e.target.value; salvaRascunho(); };
@@ -412,7 +511,13 @@ function ligarNovo() {
   const ad = $('#addParte'); if (ad) ad.onclick = () => { R.partes.push(Object.assign(parteVazia(), { valor: Math.max(0, R.valor - somaPartes()) })); ref(); };
   const ju = $('#juntar'); if (ju) ju.onclick = () => { R.dividir = false; R.partes = [Object.assign(R.partes.find(p => p.planoId) || R.partes[0], { valor: R.valor })]; ref(); };
   const aj = $('#ajusta'); if (aj) aj.onclick = () => { if (R.valor === somaPartes()) return; const ult = R.partes[R.partes.length - 1]; ult.valor = Math.max(0, ult.valor + (R.valor - somaPartes())); ref(); };
-  $('#forma').onclick = async () => { const v = await escolher('Forma de pagamento', itensLista('forma', R.formaId), R.formaId, { recentes: formasRecentes(), rotuloRecentes: 'Usadas recentemente' }); if (v == null) return; R.formaId = v; if (!ehCredito(formaNome(v))) R.parcelas = 1; ref(); };
+  $('#forma').onclick = async () => {
+    const v = await escolher('Forma de pagamento', itensForma(R.formaId, !!R.dre), R.formaId, { recentes: formasRecentes().filter(x => !ehPP(x) || (podePP() && !R.dre)), rotuloRecentes: 'Usadas recentemente', rotuloTodos: 'Todas', icone: iconeForma });
+    if (v == null) return; R.formaId = v; if (!ehCredito(formaNome(v))) R.parcelas = 1;
+    if (ehPP(v)) { if (!R.pp) R.pp = ppNovo(); ppGerar(); }
+    ref();
+  };
+  ligarPP();
   $('#estab').onclick = async () => { const v = await escolher('Estabelecimento', itensLista('estabelecimento', R.estabId, true), R.estabId, { limpar: 'Sem estabelecimento' }); if (v == null) return; R.estabId = v; ref(); };
   const pm = $('#pmenos'), pM = $('#pmais');
   if (pm) { pm.onclick = () => { R.parcelas = Math.max(1, R.parcelas - 1); ref(); }; pM.onclick = () => { R.parcelas = Math.min(24, R.parcelas + 1); ref(); }; }
@@ -482,6 +587,24 @@ async function salvar() {
     return { planoId: p.planoId, valor: p.valor, viagemId: ex.viagem ? p.viagemId : '', unidadeId: ex.farid ? p.unidadeId : '', verba: ex.farid && p.verba, valorVerba: ex.farid && p.verba ? p.valorVerba : 0, fazendaId: ex.fazenda ? p.fazendaId : '' };
   });
   const dados = { id, data: R.data, valor: R.valor, desc: R.desc.trim(), estabId: R.estabId, formaId: R.formaId, parcelas: ehCredito(formaNome(R.formaId)) ? R.parcelas : 1, obs: R.obs.trim(), partes };
+  if (ehPP(R.formaId)) {   // v23: Pix parcelado — mesmas regras do painel
+    const P = R.pp, comEnt = R.formaId === PP_ENT;
+    if (!podePP()) return erro('Pix parcelado é só para quem vê o Fluxo de caixa.');
+    if (!P || !P.par.length) return erro('Monte as parcelas no Pix.');
+    if (comEnt) {
+      if (!P.ent.v) return erro('Informe o valor da entrada.');
+      if (P.ent.v >= R.valor) return erro('A entrada precisa ser menor que o total da compra.');
+      if (!P.ent.f) return erro('Escolha a forma de pagamento da entrada.');
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(P.ent.d)) return erro('Informe a data da entrada.');
+    }
+    if (P.par.some(p => !(p.v > 0))) return erro('Toda parcela precisa ter valor. Ajuste as parcelas.');
+    if (P.par.some((p, i) => i && p.d < P.par[i - 1].d)) return erro('As parcelas precisam estar em ordem de data.');
+    if (ppSoma() !== R.valor) return erro((comEnt ? 'Entrada + parcelas' : 'As parcelas') + ' (' + brl(ppSoma()) + ') precisam fechar o total de ' + brl(R.valor) + '.');
+    dados.parcelas = 1;
+    dados.pp = { cart: P.cart, par: P.par.map(p => ({ d: p.d, v: p.v })) };
+    if (comEnt) dados.pp.ent = { v: P.ent.v, d: P.ent.d, f: P.ent.f, n: ehCredito(formaNome(P.ent.f)) ? P.ent.n : 1 };
+    try { localStorage.setItem('hm-pp-cart', P.cart); } catch (e) { }
+  }
   if (R.foto) dados.foto = R.foto; else if (R.tirarFoto) dados.tirarFoto = true;
   if (R.dre) {   // v22: veio do DRE: primeiro a conta é classificada no painel; só então o lançamento entra no app
     const J = R.dre;
@@ -650,6 +773,19 @@ function folhaExportar() {
 /* Selo da forma de pagamento no avatar (v20): logo do banco (aba Bancos do painel), ou ícone para Pix e Dinheiro. Sem logo: sem selo. */
 const ICO_PIX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/></svg>';
 const ICO_DIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="18" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>';
+/* Ícone da forma de pagamento nas janelas de escolha e no campo (v23): logo do banco (aba Bancos), Pix, Dinheiro, Pix parcelado ou cartão neutro. */
+const ICO_PP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M8.5 12h7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+const ICO_CARTAO = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg>';
+function iconeForma(formaId) {
+  if (!formaId) return '';
+  if (ehPP(formaId)) return `<span class="lgf ic pix" aria-hidden="true">${ICO_PP}</span>`;
+  const B = ST.dados && ST.dados.bancos, nome = formaNome(formaId) || '';
+  const banco = B && B.forma && B.forma[formaId], src = banco && B.logos && B.logos[banco];
+  if (src && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/.test(src)) return `<img class="lgf" src="${src}" alt="">`;
+  if (/\bpix\b/i.test(nome)) return `<span class="lgf ic pix" aria-hidden="true">${ICO_PIX}</span>`;
+  if (/dinheiro/i.test(nome)) return `<span class="lgf ic din" aria-hidden="true">${ICO_DIN}</span>`;
+  return `<span class="lgf ic gen" aria-hidden="true">${ICO_CARTAO}</span>`;
+}
 function seloForma(formaId) {
   const B = ST.dados && ST.dados.bancos, nome = formaNome(formaId) || '';
   const banco = B && B.forma && B.forma[formaId], src = banco && B.logos && B.logos[banco];
@@ -680,14 +816,14 @@ function telaLista() {
   <div class="resumo"><div><small>${ls.length} lançamento${ls.length === 1 ? '' : 's'}${F.plano ? ' · só a parte de ' + esc(planoNome(F.plano)) : ''}</small><b>${brl(tot)}</b></div>${ls.length ? `<div class="acs"><button type="button" class="pp-btn ic" id="exportar" aria-haspopup="dialog" aria-label="Exportar lançamentos" title="Exportar lançamentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button><button type="button" class="pp-btn" id="porPlano" aria-haspopup="dialog" aria-label="Gastos por plano"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Plano</button><button type="button" class="pp-btn" id="porForma" aria-haspopup="dialog" aria-label="Gastos por forma de pagamento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg>Pagamento</button></div>` : `<small>${ST.online ? (veTodos() ? 'Lançamentos do app' : 'Seus lançamentos') : 'Cópia salva no celular'}</small>`}</div>
   ${Object.keys(porDia).length ? Object.entries(porDia).map(([d, l]) => `<div class="dia"><span>${nomeDia(d)}</span><span>${brl(l.reduce((a, x) => a + valorFiltrado(x), 0))}</span></div>${l.map(x => `
     <button type="button" class="item" data-ver="${esc(x.id)}"><span class="av ${x.dono === eu() ? '' : 'g'}" title="${esc(x.usuario)}">${esc((x.usuario || '?')[0])}${seloForma(x.formaId)}</span>
-      <span class="txt"><b>${esc(x.desc)}</b><small>${esc(x.partes.map(p => planoNome(p.planoId) || p.plano).join(' + '))}${x.partes.length > 1 ? ' · dividida' : ''}</small><small>${esc(formaNome(x.formaId))}${x.parcelas > 1 ? ' · ' + x.parcelas + '×' : ''}</small></span>
+      <span class="txt"><b>${esc(x.desc)}</b><small>${esc(x.partes.map(p => planoNome(p.planoId) || p.plano).join(' + '))}${x.partes.length > 1 ? ' · dividida' : ''}</small><small>${esc(formaNome(x.formaId))}${x.pp ? ' · ' + x.pp.par.length + '×' : x.parcelas > 1 ? ' · ' + x.parcelas + '×' : ''}</small></span>
       <span class="dir"><b>${brl(valorFiltrado(x))}</b><br>${etiqueta(x)}</span></button>`).join('')}`).join('')
     : '<div class="vazio">Nenhum lançamento com esses filtros.</div>'}`;
   document.querySelectorAll('[data-mes]').forEach(b => b.onclick = () => { F.mes = b.dataset.mes; tela(); });
   document.querySelectorAll('[data-quem]').forEach(b => b.onclick = () => { F.quem = b.dataset.quem; tela(); });
   $('#q').oninput = e => { F.q = e.target.value; tela(); const q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); };
   $('#fPlano').onclick = async () => { const v = await escolher('Filtrar por plano', itensPlanos(F.plano), F.plano, { limpar: 'Todos os planos' }); if (v == null) return; F.plano = v; tela(); };
-  $('#fForma').onclick = async () => { const v = await escolher('Filtrar por pagamento', itensLista('forma', F.forma), F.forma, { limpar: 'Todas as formas' }); if (v == null) return; F.forma = v; tela(); };
+  $('#fForma').onclick = async () => { const v = await escolher('Filtrar por pagamento', itensLista('forma', F.forma), F.forma, { limpar: 'Todas as formas', icone: iconeForma }); if (v == null) return; F.forma = v; tela(); };
   document.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => detalhe(vista().lanc.find(l => l.id === b.dataset.ver)));
   const pp = $('#porPlano'); if (pp) pp.onclick = folhaPorPlano;
   const pf = $('#porForma'); if (pf) pf.onclick = folhaPorForma;
@@ -705,7 +841,8 @@ function detalhe(l) {
   const f = abrirFolha(`<div class="folha-cab"><h3>${esc(l.desc)}<span>${brl(l.valor)}</span></h3></div><div class="folha-corpo det">
     ${tag}
     <dl><dt>Data</dt><dd>${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</dd><dt>Lançado por</dt><dd>${esc(l.usuario)}</dd>${l.alteradoPor ? `<dt>Alterado por</dt><dd>${esc(l.alteradoPor)}</dd>` : ''}
-      <dt>Pagamento</dt><dd>${esc(formaNome(l.formaId))}${l.parcelas > 1 ? ' · ' + l.parcelas + '×' : ''}</dd>${l.estabId ? `<dt>Estabelecimento</dt><dd>${esc(nomeOpcao('estabelecimento', l.estabId))}</dd>` : ''}${l.obs ? `<dt>Observação</dt><dd>${esc(l.obs)}</dd>` : ''}</dl>
+      <dt>Pagamento</dt><dd>${esc(formaNome(l.formaId))}${l.parcelas > 1 && !l.pp ? ' · ' + l.parcelas + '×' : ''}</dd>${l.estabId ? `<dt>Estabelecimento</dt><dd>${esc(nomeOpcao('estabelecimento', l.estabId))}</dd>` : ''}${l.obs ? `<dt>Observação</dt><dd>${esc(l.obs)}</dd>` : ''}</dl>
+    ${l.pp ? detalhePP(l) : ''}
     <div class="cartao" style="padding:12px"><span class="rot">${l.partes.length > 1 ? 'Dividida em ' + l.partes.length + ' planos' : 'Plano de contas'}</span>
       ${l.partes.map(p => `<dl><dt style="color:var(--navy);font-weight:800">${esc(planoNome(p.planoId) || p.plano)}</dt><dd>${brl(p.valor)}</dd>${extras(p)}</dl>`).join('<hr style="border:0;border-top:1px dashed var(--line);margin:4px 0">')}</div>
     <div id="fotoDet">${l.miniatura ? `<img src="${l.miniatura}" alt="Comprovante" style="max-width:100%;border-radius:12px;border:1px solid var(--line)">` : l.fotoId ? (fotos[l.id] ? `<img src="${fotos[l.id]}" alt="Comprovante" style="max-width:100%;border-radius:12px;border:1px solid var(--line)">` : '<button type="button" class="btn sec" id="verFoto" style="width:100%">Ver comprovante</button>') : ''}</div>
@@ -735,7 +872,8 @@ function detalhe(l) {
   f.querySelector('#ed').onclick = () => {
     fecharFolha();
     R = { id: l.id, dono: l.dono, donoNome: l.usuario, versao: l.status === 'fila' || l.status === 'erro' ? (ST.dados.lancamentos.find(x => x.id === l.id) || {}).versao || null : l.versao, data: l.data, valor: l.valor, desc: l.desc, estabId: l.estabId, formaId: l.formaId, parcelas: l.parcelas, obs: l.obs,
-      foto: null, miniatura: l.miniatura || null, fotoId: l.fotoId || '', tirarFoto: false, dividir: l.partes.length > 1, partes: l.partes.map(p => Object.assign(parteVazia(), p)) };
+      foto: null, miniatura: l.miniatura || null, fotoId: l.fotoId || '', tirarFoto: false, dividir: l.partes.length > 1, partes: l.partes.map(p => Object.assign(parteVazia(), p)),
+      pp: l.pp ? { ent: l.pp.ent ? Object.assign({}, l.pp.ent) : { v: 0, d: l.data, f: '', n: 1 }, cart: l.pp.cart, n: l.pp.par.length, venc1: l.pp.par[0].d, par: l.pp.par.map(p => ({ d: p.d, v: p.v })), pagas: Object.assign({}, l.pp.pagas || {}) } : null };
     // foto nova ainda na fila: continua indo junto
     const op = ST.fila.concat(ST.recusados).filter(o => o.tipo === 'salvar' && o.dados.id === l.id).pop(); if (op && op.dados.foto) R.foto = op.dados.foto;
     salvaRascunho(); ST.aba = 'novo'; tela(); $('#corpo').scrollTop = 0;
@@ -745,6 +883,14 @@ function detalhe(l) {
     fecharFolha();
     await excluir(l);
   };
+}
+/** Detalhe do lançamento: entrada e parcelas (pagas com a data). */
+function detalhePP(l) {
+  const P = l.pp, pg = P.pagas || {}, nPg = Object.keys(pg).length, cart = { hm: 'Sicoob H Morais', pes: 'Sicoob Pessoal' }[P.cart] || '';
+  return `<div class="cartao" style="padding:12px"><span class="rot">${P.ent ? 'Entrada e parcelas no Pix' : 'Parcelas no Pix'} · ${nPg} de ${P.par.length} paga${P.par.length === 1 ? '' : 's'}</span>
+    <div class="pp-lista">${P.ent ? `<div class="r ent"><span class="n">Entr.</span><span class="d">${ddmmaaaa(P.ent.d.slice(0, 10))} <small>· ${esc(formaPgCurta(P.ent.f) || formaNome(P.ent.f))}${P.ent.n > 1 ? ' · ' + P.ent.n + '×' : ''}</small></span><span class="v">${brl(P.ent.v)}</span></div>` : ''}
+      ${P.par.map((p, i) => `<div class="r${pg[i + 1] ? ' paga' : ''}"><span class="n">${i + 1}/${P.par.length}</span><span class="d">${ddmmaaaa(p.d)} <small>· ${pg[i + 1] ? 'paga em ' + ddmm(pg[i + 1]) : semDia(p.d)}</small></span><span class="v">${brl(p.v)}</span>${pg[i + 1] ? '<span class="ed" aria-hidden="true">✓</span>' : ''}</div>`).join('')}</div>
+    <span class="mini">Parcelas pagas pela ${esc(cart)} · estão no Contas a pagar e no Fluxo de caixa.</span></div>`;
 }
 async function excluir(l) {
   const noPainel = ((ST.dados && ST.dados.lancamentos) || []).some(x => x.id === l.id), tentou = ST.fila.some(o => o.tipo === 'salvar' && o.dados.id === l.id && o.tentou);
@@ -1267,7 +1413,7 @@ const somaMes = (m, n) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) - 
 /** Movimentos de uma carteira (igual ao painel): o que não foi pago/recebido/feito conta na data prevista, ou hoje se já passou. */
 function movFluxo(F, k, H) {
   const ef = d => !d || d < H ? H : d, nome = id => ((F.carteiras.find(c => c.id === id) || {}).nome || '').replace('Sicoob ', ''), l = [];
-  F.contas.forEach(c => { if (c.cart === k) l.push({ data: c.pago || ef(c.venc), valor: -c.valor, desc: c.desc, real: !!c.pago, atras: !c.pago && c.venc < H, quando: c.venc, cart: k, tipo: 'conta' }); });
+  F.contas.forEach(c => { if (c.cart === k) l.push({ data: c.pago || ef(c.venc), valor: -c.valor, desc: c.desc + (c.pp ? ' · parcela ' + c.pp : ''), real: !!c.pago, atras: !c.pago && c.venc < H, quando: c.venc, cart: k, tipo: 'conta', pp: !!c.pp }); });
   F.entradas.forEach(e => { if (e.cart === k) l.push({ data: e.rec || ef(e.data), valor: e.valor, desc: e.desc, real: !!e.rec, atras: !e.rec && e.data < H, quando: e.data, cart: k, tipo: 'entrada' }); });
   F.transf.forEach(t => { const d = t.feita ? t.data : ef(t.data);
     if (t.de === k) l.push({ data: d, valor: -t.valor, desc: 'Transferência para ' + nome(t.para), real: t.feita, cart: k, tipo: 'transf' });
@@ -1311,7 +1457,7 @@ function telaFluxo() {
         <div class="lin"><div><small>Fim do mês</small><b${cls(R.fim)}>${brl(R.fim)}</b></div><div><small>Menor saldo</small><b${cls(R.menor.fim)}>${brl(R.menor.fim)}</b></div></div></div>
       ${R.menor.fim < 0 ? `<div class="fx-alerta" role="note">⚠ Em ${ddmm(R.menor.d)} o saldo previsto fica em ${brl(R.menor.fim)}.</div>` : ''}`;
   // atrasado: mostra a data em que venceu (conta) ou em que era previsto (entrada), com o dia da semana abreviado
-  const tag = m => m.real ? '' : m.atras ? `<span class="fx-tag a">atrasado${m.quando ? ` · ${m.tipo === 'entrada' ? 'prev.' : 'venc.'} ${ddmm(m.quando)} ${semDia(m.quando)}` : ''}</span>` : '<span class="fx-tag p">previsto</span>';
+  const tag = m => m.real ? '' : m.atras ? `<span class="fx-tag a">atrasado${m.quando ? ` · ${m.tipo === 'entrada' ? 'prev.' : 'venc.'} ${ddmm(m.quando)} ${semDia(m.quando)}` : ''}</span>` : m.pp ? '<span class="fx-tag pp">Pix parcelado</span>' : '<span class="fx-tag p">previsto</span>';
   const nomeCart = id => ((F.carteiras.find(c => c.id === id) || {}).nome || '').replace('Sicoob ', '');
   const dia = x => `<div class="fx-dia${x.d === H ? ' hoje' : ''}"><div class="c"><b>${ddmm(x.d)} · ${x.d === H ? 'hoje' : semDia(x.d)}</b><span class="sd${x.fim < 0 ? ' neg' : ''}">${brl(x.fim)}</span></div>
     ${x.itens.length ? x.itens.map(m => `<div class="it"><span>${esc(m.desc)}${tag(m)}${FV.cart ? '' : `<small>${esc(nomeCart(m.cart))}</small>`}</span><span class="v ${m.valor > 0 ? 've' : 'vs'}">${m.valor > 0 ? '+' : '−'} ${brl(Math.abs(m.valor))}</span></div>`).join('') : '<div class="it"><span class="mini">Sem movimento</span></div>'}</div>`;
@@ -1822,11 +1968,11 @@ function escolher(titulo, itens, atual, op = {}) {
     const f = abrirFolha(`<div class="folha-cab"><h3>${esc(titulo)}</h3>${itens.length > 8 ? '<input type="search" class="busca" id="fq" placeholder="Pesquisar" aria-label="Pesquisar">' : ''}</div><div class="folha-corpo" role="listbox" aria-label="${esc(titulo)}"></div>`);
     folhaFim = res;
     const corpo = f.querySelector('.folha-corpo'), q = f.querySelector('#fq'), porId = {}; itens.forEach(x => porId[x.v] = x);
-    const linha = x => `<button type="button" class="opc" data-v="${esc(x.v)}" role="option" aria-selected="${x.v === atual}">${esc(x.t)}${x.tag ? `<small>${esc(x.tag)}</small>` : ''}</button>`;
+    const linha = x => `<button type="button" class="opc" data-v="${esc(x.v)}" role="option" aria-selected="${x.v === atual}">${op.icone ? op.icone(x.v) : ''}${op.icone ? `<span class="opc-t">${esc(x.t)}</span>` : esc(x.t)}${x.tag ? `<small>${esc(x.tag)}</small>` : ''}</button>`;
     const pinta = () => {
       const t = (q && q.value || '').trim().toLowerCase(), vis = itens.filter(x => !t || x.t.toLowerCase().includes(t)), rec = (op.recentes || []).filter(v => !t && porId[v]).map(v => porId[v]);
       corpo.innerHTML = (op.limpar && !t ? `<button type="button" class="opc" data-v="" role="option" aria-selected="${!atual}"><i style="font-style:normal;color:var(--muted)">${esc(op.limpar)}</i></button>` : '')
-        + (rec.length ? `<div class="grupo">${esc(op.rotuloRecentes || 'Mais usados por você')}</div>${rec.map(linha).join('')}<div class="grupo">Todos</div>` : '')
+        + (rec.length ? `<div class="grupo">${esc(op.rotuloRecentes || 'Mais usados por você')}</div>${rec.map(linha).join('')}<div class="grupo">${op.rotuloTodos || 'Todos'}</div>` : '')
         + (vis.map(linha).join('') || `<div class="vazio">Nada com “${esc(t)}”.</div>`);
       corpo.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { folhaFim = null; res(b.dataset.v); fecharFolha(); });
     };
