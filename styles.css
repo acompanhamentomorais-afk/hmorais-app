@@ -451,3 +451,13 @@ input,select,textarea{font:inherit;color:inherit}
 .av-selo.fp-mk.ic{border-color:transparent}.av-selo.fp-mk.ic svg{width:13px;height:13px}
 .av-selo.fp-ini{background:var(--navy);color:#fff;border-color:transparent;font-size:9px;font-weight:800;letter-spacing:.02em}
 .fp-q{flex:none;font-size:11.5px;font-weight:800;color:var(--muted);background:var(--soft);border-radius:999px;padding:1px 8px;white-space:nowrap}
+
+/* ---------- Área visível (v22): a barra de baixo não some, o teclado não tampa a busca, o iPhone não dá zoom ---------- */
+html,body{overflow:hidden;overscroll-behavior:none}
+.app{position:fixed;left:0;right:0;top:var(--vvt,0px);height:var(--vvh,100dvh)}
+@supports not (height:100dvh){.app{height:var(--vvh,100vh)}}
+.kb .abas{display:none}
+.kb .corpo{padding-bottom:24px}
+.kb .folha{max-height:calc(100% - 12px)}
+/* iPhone: campo com letra menor que 16px faz o Safari dar zoom ao tocar (e a tela ficava cortada à direita) */
+@supports (-webkit-touch-callout:none){input,select,textarea{font-size:16px}}

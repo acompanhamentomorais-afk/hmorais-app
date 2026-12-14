@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '21';
+const APP_VERSAO = '22';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -176,7 +176,7 @@ async function enviarFila() {
       pintaTopo();
     }
   } finally { enviando = false; }
-  if (enviados && !ST.fila.length) aviso(enviados === 1 ? 'Enviado para o painel' : `${enviados} lançamentos enviados para o painel`);
+  if (enviados && !ST.fila.length) { const d = avisoDre; avisoDre = ''; aviso(d && enviados === 1 ? d : enviados === 1 ? 'Enviado para o painel' : `${enviados} lançamentos enviados para o painel`); }
   if (!parou) await atualizar(true); else tela();
 }
 /** Dados do envio. Alteração feita na fila depois de um lançamento novo usa a versão que o painel acabou de devolver. */
@@ -224,7 +224,7 @@ async function entrou(cred) {
   if (!email) return;
   if (ST.sessao && ST.sessao.email !== email) {
     if (ST.fila.length) { aviso(`Há ${ST.fila.length} envio(s) de ${ST.sessao.email} guardados neste celular. Entre com essa conta para enviar.`, true); return; }
-    ST.dados = null; ST.dre = null; ST.recusados = []; R = null; DV.per = ''; await guardar('dados', 'recusados', 'rascunho', 'dre');
+    ST.dados = null; ST.dre = null; ST.recusados = []; R = null; DV.per = ''; await limparDreCache(); await guardar('dados', 'recusados', 'rascunho', 'dre');
   }
   clearTimeout(renovando); renovando = null;
   ST.sessao = { token: cred, exp: p.exp || 0, email, nome: (ST.sessao && ST.sessao.email === email && ST.sessao.nome) || p.given_name || p.name || '' };
@@ -256,7 +256,7 @@ function pedirLogin() { if (!ST.dados) telaLogin(); else { renovarLogin(); pinta
 async function sairDeVez(msg) {
   ST.sessao = null; ST.dados = null; ST.dre = null; ST.recusados = []; ST.erroLogin = msg || ''; R = null; DV.per = ''; Object.keys(DREC).forEach(k => delete DREC[k]);
   try { if (gis) google.accounts.id.disableAutoSelect(); } catch (e) { }
-  await Promise.all([BD.del('sessao'), BD.del('dados'), BD.del('recusados'), BD.del('rascunho'), BD.del('dre'), BD.del('drefiltro')]);
+  await Promise.all([BD.del('sessao'), BD.del('dados'), BD.del('recusados'), BD.del('rascunho'), BD.del('dre'), BD.del('drefiltro'), BD.del('drecache')]);
   tela();
 }
 function telaLogin() {
@@ -301,10 +301,10 @@ function tela() {
   if (ST.aba === 'dre' && !temDre()) ST.aba = 'lista';
   if (ST.aba === 'cart' && !temCarteira()) ST.aba = 'lista';
   if (ST.aba === 'fluxo' && !temFluxo()) ST.aba = 'lista';
-  if (!temDre() && ST.dre) { ST.dre = null; DV.per = ''; Object.keys(DREC).forEach(k => delete DREC[k]); guardar('dre'); }   // perdeu o acesso: o DRE sai do celular
+  if (!temDre() && (ST.dre || Object.keys(DREC).length)) { ST.dre = null; DV.per = ''; limparDreCache(); guardar('dre'); }   // perdeu o acesso: o DRE sai do celular
   document.querySelectorAll('.abas [data-aba]').forEach(b => b.setAttribute('aria-current', b.dataset.aba === ST.aba ? 'page' : 'false'));
   const mais = $('#abaMais'); if (mais) mais.setAttribute('aria-current', ABAS_MAIS.includes(ST.aba) ? 'page' : 'false');
-  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : ST.aba === 'cart' ? 'Carteira' : ST.aba === 'fluxo' ? 'Fluxo de caixa' : 'Conta';
+  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.dre ? 'Classificar conta do DRE' : R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : ST.aba === 'cart' ? 'Carteira' : ST.aba === 'fluxo' ? 'Fluxo de caixa' : 'Conta';
   $('#quem').textContent = ST.dados.usuario ? ST.dados.usuario.nome : '';
   if (ST.aba === 'novo') telaNovo(); else if (ST.aba === 'lista') telaLista(); else if (ST.aba === 'pers') telaPers(); else if (ST.aba === 'rel') telaRel(); else if (ST.aba === 'dre') telaDre(); else if (ST.aba === 'cart') telaCarteira(); else if (ST.aba === 'fluxo') telaFluxo(); else telaConta();
 }
@@ -340,9 +340,9 @@ function telaNovo() {
   const foto = R.miniatura ? `<img src="${R.miniatura}" alt="Foto do comprovante">` : R.fotoId && !R.tirarFoto ? '<span class="tag">Comprovante salvo</span>' : '';
   const temFoto = R.miniatura || (R.fotoId && !R.tirarFoto);
   const descs = [...new Set(vista().lanc.filter(l => l.dono === eu()).map(l => l.desc))].slice(0, 60);
-  $('#corpo').innerHTML = `${faixaTeste()}
+  $('#corpo').innerHTML = `${faixaTeste()}${R.dre ? faixaDre(R.dre) : ''}
   <div class="cartao">
-    <div class="valor-box"><span class="rot">Valor total</span><input class="valor-in" id="valor" inputmode="numeric" value="${brl(R.valor)}" aria-label="Valor total"></div>
+    <div class="valor-box"><span class="rot">Valor total${R.dre ? ' · da conta do DRE' : ''}</span><input class="valor-in" id="valor" inputmode="numeric" value="${brl(R.valor)}" aria-label="Valor total" ${R.dre ? 'readonly aria-readonly="true" tabindex="-1"' : ''}></div>
     <div class="campo"><label class="rot" for="desc">Descrição</label><input type="text" id="desc" value="${esc(R.desc)}" placeholder="Ex.: Supermercado, almoço com cliente" list="descs" autocomplete="off" maxlength="200"><datalist id="descs">${descs.map(d => `<option value="${esc(d)}">`).join('')}</datalist></div>
     <div class="campo"><span class="rot">${R.dividir ? 'Planos de contas' : 'Plano de contas'}</span>
       <div class="partes">${partesHtml}</div>
@@ -366,8 +366,8 @@ function telaNovo() {
   </div>
   <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
     ${R.id && R.dono && R.dono !== eu() ? `<div class="faixa" role="note"><span>Alterando como <b>administrador</b> o lançamento de <b>${esc(R.donoNome || '')}</b>. Ele continua sendo de ${esc(R.donoNome || '')}; o histórico registra a sua alteração.</span></div>` : ''}
-    <button type="button" class="btn pri" id="salvar">${R.id ? 'Salvar alterações' : 'Salvar lançamento'}</button>
-    ${R.id ? `<button type="button" class="btn sec" id="cancelarEd">Cancelar edição</button>` : ''}
+    <button type="button" class="btn pri" id="salvar">${R.dre ? 'Salvar e classificar no DRE' : R.id ? 'Salvar alterações' : 'Salvar lançamento'}</button>
+    ${R.dre ? `<button type="button" class="btn sec" id="cancelarDre">Cancelar e voltar ao DRE</button>` : R.id ? `<button type="button" class="btn sec" id="cancelarEd">Cancelar edição</button>` : ''}
     <span class="mini" id="erro" role="alert" style="text-align:center;color:var(--neg);font-weight:700"></span>
   </div>`;
   ligarNovo();
@@ -387,7 +387,8 @@ function dinheiro(el, set) {
 }
 function ligarNovo() {
   const ref = () => { salvaRascunho(); tela(); };
-  dinheiro($('#valor'), c => { R.valor = c; if (!R.dividir) R.partes[0].valor = c; salvaRascunho(); atualizarResto(); });
+  if (R.dre) { const cd = $('#cancelarDre'); if (cd) cd.onclick = () => sairDaDre(); }
+  if (!R.dre) dinheiro($('#valor'), c => { R.valor = c; if (!R.dividir) R.partes[0].valor = c; salvaRascunho(); atualizarResto(); });
   $('#desc').oninput = e => { R.desc = e.target.value; salvaRascunho(); };
   $('#obs').oninput = e => { R.obs = e.target.value; salvaRascunho(); };
   $('#data').onchange = e => { R.data = e.target.value; salvaRascunho(); };
@@ -411,7 +412,7 @@ function ligarNovo() {
   const ad = $('#addParte'); if (ad) ad.onclick = () => { R.partes.push(Object.assign(parteVazia(), { valor: Math.max(0, R.valor - somaPartes()) })); ref(); };
   const ju = $('#juntar'); if (ju) ju.onclick = () => { R.dividir = false; R.partes = [Object.assign(R.partes.find(p => p.planoId) || R.partes[0], { valor: R.valor })]; ref(); };
   const aj = $('#ajusta'); if (aj) aj.onclick = () => { if (R.valor === somaPartes()) return; const ult = R.partes[R.partes.length - 1]; ult.valor = Math.max(0, ult.valor + (R.valor - somaPartes())); ref(); };
-  $('#forma').onclick = async () => { const v = await escolher('Forma de pagamento', itensLista('forma', R.formaId), R.formaId); if (v == null) return; R.formaId = v; if (!ehCredito(formaNome(v))) R.parcelas = 1; ref(); };
+  $('#forma').onclick = async () => { const v = await escolher('Forma de pagamento', itensLista('forma', R.formaId), R.formaId, { recentes: formasRecentes(), rotuloRecentes: 'Usadas recentemente' }); if (v == null) return; R.formaId = v; if (!ehCredito(formaNome(v))) R.parcelas = 1; ref(); };
   $('#estab').onclick = async () => { const v = await escolher('Estabelecimento', itensLista('estabelecimento', R.estabId, true), R.estabId, { limpar: 'Sem estabelecimento' }); if (v == null) return; R.estabId = v; ref(); };
   const pm = $('#pmenos'), pM = $('#pmais');
   if (pm) { pm.onclick = () => { R.parcelas = Math.max(1, R.parcelas - 1); ref(); }; pM.onclick = () => { R.parcelas = Math.min(24, R.parcelas + 1); ref(); }; }
@@ -450,6 +451,8 @@ function atualizarResto() {
   r.querySelector('span').textContent = resto === 0 ? 'Distribuído ✓' : resto > 0 ? 'Falta distribuir ' + brl(resto) : 'Passou do total em ' + brl(-resto);
   const aj = $('#ajusta'); if (aj) aj.hidden = resto === 0;
 }
+/** As 3 formas de pagamento dos seus lançamentos mais recentes (a mais nova primeiro, sem repetir). */
+const formasRecentes = () => { const vistas = []; vista().lanc.filter(l => l.dono === eu() && l.formaId).sort((a, b) => b.data.localeCompare(a.data)).some(l => { if (!vistas.includes(l.formaId) && (lista('forma').find(x => x.id === l.formaId) || {}).ativo) vistas.push(l.formaId); return vistas.length >= 3; }); return vistas; };
 const recentes = () => { const c = {}; vista().lanc.filter(l => l.dono === eu()).slice(0, 80).forEach(l => l.partes.forEach(p => { if (planoPorId(p.planoId) && planoPorId(p.planoId).ativo) c[p.planoId] = (c[p.planoId] || 0) + 1; })); return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => x[0]); };
 function itensPlanos(incluir) {
   return planos().filter(p => p.ativo || p.id === incluir).map(p => ({ v: p.id, t: p.nome, tag: extrasDe(p.id).viagem ? 'reembolsável' : p.tipo === 'receita' ? 'receita' : '' }))
@@ -480,6 +483,27 @@ async function salvar() {
   });
   const dados = { id, data: R.data, valor: R.valor, desc: R.desc.trim(), estabId: R.estabId, formaId: R.formaId, parcelas: ehCredito(formaNome(R.formaId)) ? R.parcelas : 1, obs: R.obs.trim(), partes };
   if (R.foto) dados.foto = R.foto; else if (R.tirarFoto) dados.tirarFoto = true;
+  if (R.dre) {   // v22: veio do DRE: primeiro a conta é classificada no painel; só então o lançamento entra no app
+    const J = R.dre;
+    if (!ST.online) return erro('Sem internet: classificar no DRE precisa de conexão.');
+    if (!tokenValido()) return erro('Entre de novo para salvar (Conta › Entrar).');
+    let corpo;
+    if (partes.length === 1) corpo = { op: 'classificar', desc: dados.desc, plano: planoNome(partes[0].planoId) };
+    else { let soma = 0; const ps = partes.map((p, i) => { const v = i === partes.length - 1 ? J.parcela - soma : Math.round(p.valor * J.parcela / dados.valor); soma += v; return { plano: planoNome(p.planoId), v }; });
+      if (ps.some(p => !(p.v > 0))) return erro('Uma das partes fica sem valor na conta do DRE. Ajuste a divisão.');
+      corpo = { op: 'classificar', desc: dados.desc, partes: ps }; }
+    const b = $('#salvar'), txt = b.textContent; b.disabled = true; b.textContent = 'Salvando…'; erro('');
+    try { const r = await api('dre_salvar', Object.assign({ k: J.k, id: J.id, versao: J.ver, per: J.per }, corpo)); dreSalvo(r.dre); await guardar('dre'); }
+    catch (e) {
+      b.disabled = false; b.textContent = txt;
+      if (e.conflito) { delete DREC[J.per]; carregarDre(J.per, true); }
+      return erro(e.login ? 'Entre de novo para salvar.' : e.message);
+    }
+    ST.recusados = ST.recusados.filter(x => x.dados.id !== id); await guardar('recusados');
+    avisoDre = 'Conta classificada no DRE e lançamento enviado para o painel';
+    await enfileirar({ tipo: 'salvar', dados, miniatura: R.miniatura || '' });
+    return sairDaDre('Conta classificada no DRE e lançada no app');
+  }
   // versão: a que o painel tinha quando a edição começou; se o lançamento ainda está na fila, a que o painel devolver
   const naFila = ST.fila.some(o => o.tipo === 'salvar' && o.dados.id === id);
   const op = { tipo: 'salvar', dados, miniatura: R.miniatura || '' };
@@ -1220,7 +1244,7 @@ function folhaMais() {
 }
 function irAba(aba) {
   if (aba === 'rel') RL.tela = null;
-  if (aba === 'dre') { DV.plano = null; if (ST.dre && ST.online && Date.now() - (DV.buscadoEm || 0) > 5 * 60e3) carregarDre(DV.per || ST.dre.per); }
+  if (aba === 'dre') { DV.plano = null; const p = DV.per || (ST.dre && ST.dre.per); if (p && !DREC[p] && ST.dre && ST.dre.per === p) DREC[p] = ST.dre; if (p && DREC[p]) confereDre(p); }
   ST.aba = aba; fecharFolha(true); tela(); $('#corpo').scrollTop = 0;
 }
 
@@ -1436,15 +1460,41 @@ const pctBr = (v, d = 1) => (v * 100).toLocaleString('pt-BR', { minimumFractionD
 const movsDre = D => D.linhas.flatMap(l => l.dv ? l.dv.map((p, i) => ({ l, pl: p.plano, v: (l.v < 0 ? -1 : 1) * p.v, parte: i + 1 })) : [{ l, pl: l.pl || '', v: l.v }]);
 const planoDoLadoDre = (D, nome, lado) => D.planos.find(p => p.nome === nome && (lado === 'rec' ? p.tipo !== 'despesa' : p.tipo !== 'receita'));
 
-async function carregarDre(per) {
-  if (DV.carregando) return;
-  if (!ST.online) { DV.erro = ''; if (ST.aba === 'dre') tela(); return; }
-  if (!tokenValido()) { DV.erro = 'Entre de novo para atualizar o DRE.'; if (ST.aba === 'dre') tela(); return; }
-  DV.carregando = true; DV.erro = ''; if (ST.aba === 'dre') tela();
-  try { const d = await api('dre', { per: per || '' }); DREC[d.per] = d; ST.dre = d; DV.per = d.per; DV.buscadoEm = Date.now(); await guardar('dre'); }
-  catch (e) { DV.erro = e.login ? 'Entre de novo para atualizar o DRE.' : e.message; }
-  finally { DV.carregando = false; if (ST.aba === 'dre') tela(); }
+/* Cache do DRE (v22): cada período já visto fica guardado no celular e aparece na hora. Em seguida o app pergunta ao painel,
+   em segundo plano, se algo mudou (carimbo = última alteração da planilha do sistema + versão do código): sem mudança, o painel
+   responde na hora, sem recalcular; com mudança, o período é trocado pelo novo. Guarda os 15 períodos vistos por último. */
+const DRE_MAX = 15, DRE_CONFERE = 2 * 60e3, DRE_BUSCA = {};
+async function guardarDreCache() {
+  const ks = Object.keys(DREC).sort((a, b) => (DREC[b].visto || 0) - (DREC[a].visto || 0));
+  ks.slice(DRE_MAX).forEach(k => delete DREC[k]);
+  await BD.set('drecache', Object.assign({}, DREC));
 }
+const limparDreCache = () => { Object.keys(DREC).forEach(k => delete DREC[k]); return BD.del('drecache'); };
+/** Busca o DRE de um período. fundo = já está na tela (do cache): sem a tela de "Calculando", só o aviso "Atualizando…". */
+async function carregarDre(per, fundo) {
+  const k = per || '';
+  if (DRE_BUSCA[k]) return DRE_BUSCA[k];
+  if (!ST.online) { if (!fundo) { DV.erro = ''; if (ST.aba === 'dre') tela(); } return; }
+  if (!tokenValido()) { if (!fundo) { DV.erro = 'Entre de novo para atualizar o DRE.'; if (ST.aba === 'dre') tela(); } return; }
+  const cache = per ? DREC[per] : null;
+  DV.carregando = true; if (!fundo) DV.erro = ''; if (ST.aba === 'dre') telaDreNoLugar();
+  DRE_BUSCA[k] = (async () => {
+    try {
+      const d = await api('dre', { per: k, carimbo: cache && cache.carimbo || '' });
+      if (d.igual && cache) cache.conferido = Date.now();
+      else { d.conferido = Date.now(); d.visto = (cache && cache.visto) || Date.now(); DREC[d.per] = d; if (!ST.dre || ST.dre.per === d.per || !fundo) ST.dre = d; if (!k) DV.per = d.per; }
+      DV.buscadoEm = Date.now(); await guardarDreCache(); await guardar('dre');
+    } catch (e) { if (!fundo) DV.erro = e.login ? 'Entre de novo para atualizar o DRE.' : e.message; }
+    finally { delete DRE_BUSCA[k]; DV.carregando = Object.keys(DRE_BUSCA).length > 0; if (ST.aba === 'dre') telaDreNoLugar(); }
+  })();
+  return DRE_BUSCA[k];
+}
+/** Redesenha o DRE sem pular para o topo (a atualização em segundo plano não pode tirar a pessoa do lugar). */
+function telaDreNoLugar() { const c = $('#corpo'), y = c ? c.scrollTop : 0; tela(); const c2 = $('#corpo'); if (c2) c2.scrollTop = y; }
+/** Confere o período em segundo plano, se faz mais de 2 min que não confere. */
+function confereDre(per) { const d = DREC[per]; if (d && ST.online && tokenValido() && Date.now() - (d.conferido || 0) > DRE_CONFERE) carregarDre(per, true); }
+/** Depois de uma alteração no DRE: o período devolvido entra no cache; os outros períodos passam a ser conferidos na próxima vez. */
+function dreSalvo(d) { d.conferido = Date.now(); d.visto = Date.now(); Object.keys(DREC).forEach(k => { DREC[k].conferido = 0; }); DREC[d.per] = d; ST.dre = d; DV.per = d.per; DV.buscadoEm = Date.now(); guardarDreCache(); }
 const dreAtual = () => DV.per ? (DREC[DV.per] || (ST.dre && ST.dre.per === DV.per ? ST.dre : null)) : ST.dre;
 
 /* ---------- Filtros do DRE: origem (faturas, extratos, dinheiro), banco e responsável pelo cartão ----------
@@ -1596,7 +1646,8 @@ function telaDre() {
 function trocarPerDre(p) {
   if (p === DV.per) return;
   DV.per = p; DV.plano = null; DV.erro = '';
-  if (!DREC[p] && !(ST.dre && ST.dre.per === p)) carregarDre(p); else tela();
+  if (!DREC[p] && ST.dre && ST.dre.per === p) DREC[p] = ST.dre;
+  if (DREC[p]) { DREC[p].visto = Date.now(); tela(); confereDre(p); } else carregarDre(p);
 }
 /** Contas de um plano no período. */
 function telaDrePlano(D) {
@@ -1608,7 +1659,7 @@ function telaDrePlano(D) {
     ${!ST.online ? '<div class="faixa" role="note"><span><b>Sem internet.</b> Só consulta: transferir, dividir e classificar precisam de conexão.</span></div>' : ''}
     <div class="cartao rdv-res"><span><b>${plural(M.length, 'conta', 'contas')}</b><small>${fora ? 'com os filtros · ' : ''}${pctBr(totLado ? tot / totLado : 0)} ${lado === 'rec' ? 'das receitas' : 'das despesas'}</small></span><span class="v"><b style="font-family:var(--f-display);font-size:18px">${brl(tot)}</b></span></div>
     ${fora ? `<div class="dre-fora">${plural(fora, 'conta', 'contas')} ${pl ? 'deste plano' : 'sem plano'} ${fora === 1 ? 'fica' : 'ficam'} fora pelos filtros. <button type="button" class="lnk" id="dreVerTodas">Ver todas</button></div>` : ''}
-    ${!pl ? '<p class="mini" style="margin:0 4px 8px">Estas contas ainda não têm plano. Toque numa delas para dar a descrição e o plano.</p>' : ''}
+    ${!pl ? `<p class="mini" style="margin:0 4px 8px">Estas contas ainda não têm plano. ${lado === 'desp' ? 'Toque numa delas para lançar no app: a conta recebe a descrição e o plano no DRE.' : 'Toque numa delas para dar a descrição e o plano.'}</p>` : ''}
     <div class="cartao dre-contas">${M.map((x, i) => { const l = x.l;
       return `<button type="button" class="dre-conta" data-dconta="${i}"><span class="t"><b>${esc(l.ds || l.l)}${x.parte ? `<span class="tg">÷ ${x.parte}/${l.dv.length}</span>` : ''}${l.n > 1 ? `<span class="tg">${esc((l.p.match(/(\d+) de (\d+)/) || []).slice(1).join('/') || 'parcela')}</span>` : ''}</b>
         <small>${ddmm(l.d)} · ${esc(l.c)} · ${tipoContaDre(l)}${l.r ? ' · ' + esc(l.r) : ''}${l.ds && l.ds !== l.l ? ' · ' + esc(l.l) : ''}</small></span><b class="v">${(x.v < 0 ? '−' : '') + brl(Math.abs(x.v))}</b></button>`; }).join('') || '<div class="vazio">Nenhuma conta.</div>'}</div>
@@ -1616,8 +1667,38 @@ function telaDrePlano(D) {
   $('#dreVolta').onclick = () => { DV.plano = null; tela(); $('#corpo').scrollTop = 0; };
   ligarFiltros(D);
   const vt = $('#dreVerTodas'); if (vt) vt.onclick = () => { ST.drefiltro = { o: 'tudo', b: [], r: [] }; guardar('drefiltro'); tela(); };
-  document.querySelectorAll('[data-dconta]').forEach(b => b.onclick = () => { const l = M[+b.dataset.dconta].l; l.k === 'din' ? folhaDinDre(l) : folhaContaDre(D, l); });
+  document.querySelectorAll('[data-dconta]').forEach(b => b.onclick = () => { const l = M[+b.dataset.dconta].l; l.k === 'din' ? folhaDinDre(l) : (!l.pl && !l.dv && l.lado === 'desp') ? lancarPelaDre(D, l) : folhaContaDre(D, l); });
 }
+
+/* ---------- Classificar uma despesa sem plano pela tela de Lançar (v22) ----------
+   A conta do DRE abre o formulário de lançamento já com a data, o valor (o total da compra; parcelada = parcela × nº de parcelas),
+   as parcelas e, quando dá para saber pelo banco da fatura, a forma de pagamento. Ao salvar: 1) a conta recebe a descrição e o plano
+   no DRE (mesmo caminho do "Salvar" antigo, precisa de internet); 2) o lançamento entra no app (fila normal). Se o DRE recusar,
+   nada é lançado. Um rascunho que estava no formulário fica guardado e volta depois. */
+const normTxt = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function formaDoBanco(l) {
+  if (l.k !== 'fat' || !l.b) return '';
+  // o nome do banco da fatura dentro do nome da forma de crédito ("Itaú" → "Cartão de Crédito (Itaú)"); com mais de uma (Sicoob), a pessoa escolhe
+  const pal = t => ' ' + normTxt(t).replace(/[^a-z0-9]+/g, ' ').trim() + ' ', b = pal(l.b);
+  const c = lista('forma').filter(x => x.ativo && ehCredito(x.valor) && b.trim() && pal(x.valor).includes(b));
+  return c.length === 1 ? c[0].id : '';
+}
+function lancarPelaDre(D, l) {
+  if (!ST.online) return aviso('Sem internet: classificar no DRE precisa de conexão.', true);
+  const m = String(l.p || '').match(/(\d+) de (\d+)/), n = m ? Math.max(1, +m[2]) : 1, parcela = Math.abs(l.v), total = parcela * n;
+  const anterior = R && !R.dre && (R.valor || (R.desc || '').trim() || R.id) ? R : null;
+  R = novoRascunho(); R.data = l.d + 'T12:00'; R.valor = total; R.partes[0].valor = total; R.formaId = formaDoBanco(l); R.parcelas = n;
+  R.dre = { k: l.k, id: l.id, ver: l.ver, per: D.per, parcela, n, total, lanc: l.l, conta: l.c, data: l.d, anterior, volta: DV.plano };
+  guardar('rascunho'); ST.aba = 'novo'; fecharFolha(true); tela(); $('#corpo').scrollTop = 0;
+}
+let avisoDre = '';   // mensagem do DRE que fica no lugar do "Enviado para o painel" quando o lançamento termina de subir
+function sairDaDre(msg) {
+  const J = R && R.dre; if (!J) return;
+  R = J.anterior || null; guardar('rascunho');
+  ST.aba = 'dre'; DV.plano = J.volta || null; tela(); $('#corpo').scrollTop = 0; if (msg) aviso(msg);
+}
+/** Faixa do formulário quando ele veio do DRE. */
+const faixaDre = J => `<div class="faixa dre-just" role="note"><span><b>Classificando conta do DRE</b> · ${esc(J.lanc)} · ${esc(J.conta)} · ${ddmmaaaa(J.data)} · <b>${brl(J.parcela)}</b>${J.n > 1 ? ` (parcela de ${J.n}× · total ${brl(J.total)})` : ''}.<br>Ao salvar, a conta recebe a descrição e o plano no DRE e o lançamento entra no app.</span></div>`;
 
 /** Movimento da Carteira no DRE: só consulta; muda-se na Carteira (recebimento) ou em Lançamentos (gasto do app). */
 function folhaDinDre(l) {
@@ -1695,10 +1776,10 @@ function folhaContaDre(D, l, E) {
     const txt = botao.textContent; botao.disabled = true; botao.textContent = 'Salvando…'; erro('');
     try {
       const r = await api('dre_salvar', Object.assign({ k: l.k, id: l.id, versao: l.ver, per: D.per }, dados));
-      Object.keys(DREC).forEach(k => delete DREC[k]); DREC[r.dre.per] = r.dre; ST.dre = r.dre; DV.per = r.dre.per; DV.buscadoEm = Date.now(); await guardar('dre');
+      dreSalvo(r.dre); await guardar('dre');
       fecharFolha(); aviso(msg + (r.alteradas > 1 ? ` · ${r.alteradas} parcelas` : '')); tela();
     } catch (e) {
-      if (e.conflito) { fecharFolha(); aviso(e.message, true); Object.keys(DREC).forEach(k => delete DREC[k]); carregarDre(D.per); return; }
+      if (e.conflito) { fecharFolha(); aviso(e.message, true); delete DREC[D.per]; carregarDre(D.per); return; }
       erro(e.login ? 'Entre de novo para salvar.' : e.message); botao.disabled = false; botao.textContent = txt;
     }
   };
@@ -1745,7 +1826,7 @@ function escolher(titulo, itens, atual, op = {}) {
     const pinta = () => {
       const t = (q && q.value || '').trim().toLowerCase(), vis = itens.filter(x => !t || x.t.toLowerCase().includes(t)), rec = (op.recentes || []).filter(v => !t && porId[v]).map(v => porId[v]);
       corpo.innerHTML = (op.limpar && !t ? `<button type="button" class="opc" data-v="" role="option" aria-selected="${!atual}"><i style="font-style:normal;color:var(--muted)">${esc(op.limpar)}</i></button>` : '')
-        + (rec.length ? `<div class="grupo">Mais usados por você</div>${rec.map(linha).join('')}<div class="grupo">Todos</div>` : '')
+        + (rec.length ? `<div class="grupo">${esc(op.rotuloRecentes || 'Mais usados por você')}</div>${rec.map(linha).join('')}<div class="grupo">Todos</div>` : '')
         + (vis.map(linha).join('') || `<div class="vazio">Nada com “${esc(t)}”.</div>`);
       corpo.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { folhaFim = null; res(b.dataset.v); fecharFolha(); });
     };
@@ -1760,6 +1841,22 @@ function aviso(msg, alerta) {
   clearTimeout(aviso.t); aviso.t = setTimeout(() => a.classList.remove('on'), alerta ? 4500 : 2600);
 }
 
+/* ---------- área visível (v22): teclado, barra do navegador e zoom ----------
+   O app ocupa só o que está visível (visualViewport): com o teclado aberto, as janelas de escolha e a busca ficam acima dele
+   e a barra de baixo some; ao fechar, tudo volta. Não mexe quando a pessoa está dando zoom com os dedos. */
+function ajustaTela() {
+  const vv = window.visualViewport, raiz = document.documentElement;
+  if (!vv || Math.abs(vv.scale - 1) > 0.01) { raiz.style.removeProperty('--vvh'); raiz.style.removeProperty('--vvt'); raiz.classList.remove('kb'); return; }
+  raiz.style.setProperty('--vvh', Math.round(vv.height) + 'px'); raiz.style.setProperty('--vvt', Math.round(vv.offsetTop) + 'px');
+  const kb = window.innerHeight - vv.height > 140, ativo = document.activeElement;
+  raiz.classList.toggle('kb', kb && !!ativo && /^(INPUT|TEXTAREA|SELECT)$/.test(ativo.tagName));
+  if (kb && ativo && ativo.closest && ativo.closest('#corpo')) setTimeout(() => { try { ativo.scrollIntoView({ block: 'center' }); } catch (e) { } }, 60);
+}
+if (window.visualViewport) { visualViewport.addEventListener('resize', ajustaTela); visualViewport.addEventListener('scroll', ajustaTela); }
+window.addEventListener('focusout', () => setTimeout(ajustaTela, 120));
+window.addEventListener('orientationchange', () => setTimeout(ajustaTela, 300));
+ajustaTela();
+
 /* ================================================================== */
 /* Início                                                               */
 document.querySelectorAll('.abas [data-aba]').forEach(b => b.onclick = () => irAba(b.dataset.aba));
@@ -1770,7 +1867,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { if (ST.fila.length && ST.online && !enviando) enviarFila(); }, 30000);
 
 (async function iniciar() {
-  const [sessao, dados, fila, recusados, rascunho, dre, drefiltro] = await Promise.all(['sessao', 'dados', 'fila', 'recusados', 'rascunho', 'dre', 'drefiltro'].map(k => BD.get(k)));
+  const [sessao, dados, fila, recusados, rascunho, dre, drefiltro, drecache] = await Promise.all(['sessao', 'dados', 'fila', 'recusados', 'rascunho', 'dre', 'drefiltro', 'drecache'].map(k => BD.get(k)));
+  if (drecache && typeof drecache === 'object') Object.keys(drecache).forEach(k => { if (drecache[k] && drecache[k].per === k) DREC[k] = drecache[k]; });
   ST.sessao = sessao || null; ST.dados = dados || null; ST.dre = dre || null; ST.drefiltro = drefiltro || null; ST.fila = fila || []; ST.recusados = recusados || []; R = rascunho || null;
   ST.fila.forEach(o => { if (o.tentou === undefined) o.tentou = false; });
   if (ST.sessao && !ST.dados && ST.online && tokenValido()) $('#corpo').innerHTML = '<div class="carregando"><i></i></div>';
