@@ -4,7 +4,7 @@
  * - Login Google: o painel confere o login e a lista de e-mails autorizados (nada disso fica aqui).
  */
 'use strict';
-const APP_VERSAO = '23';
+const APP_VERSAO = '24';
 const CFG = window.HM_CONFIG || {};
 
 /* ================================================================== */
@@ -70,7 +70,7 @@ function vista() {
     const x = op.dados, antes = lanc.find(l => l.id === x.id) || {};
     return Object.assign({}, antes, {
       id: x.id, data: x.data, usuario: antes.usuario || (ST.dados && ST.dados.usuario && ST.dados.usuario.nome) || '', dono: antes.dono || eu(), valor: x.valor, desc: x.desc, estabId: x.estabId || '', formaId: x.formaId,
-      parcelas: x.parcelas || 1, obs: x.obs || '', fotoId: x.tirarFoto ? '' : antes.fotoId, miniatura: op.miniatura || (x.tirarFoto ? '' : antes.miniatura),
+      parcelas: x.parcelas || 1, contaPix: x.contaPix || '', obs: x.obs || '', fotoId: x.tirarFoto ? '' : antes.fotoId, miniatura: op.miniatura || (x.tirarFoto ? '' : antes.miniatura),
       partes: x.partes.map(p => Object.assign({ plano: (planoPorId(p.planoId) || {}).nome || '' }, p)), status: marca.status, erro: marca.erro || '', envio: op.envio,
       pp: x.pp ? Object.assign({}, x.pp, { pagas: (antes.pp || {}).pagas || {} }) : null
     });
@@ -91,10 +91,10 @@ function vista() {
 /* ================================================================== */
 /* Conversa com o painel                                                */
 function erroDe(msg, o) { const e = new Error(msg); Object.assign(e, o || {}); return e; }
-async function api(acao, dados) {
+async function api(acao, dados, espera) {
   if (!CFG.API_URL) throw erroDe('O app ainda não foi configurado (falta o endereço do painel em config.js).', { config: true });
   if (!tokenValido()) throw erroDe('Entre de novo para enviar.', { login: true });
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 90000);
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), espera || 90000);
   let r;
   try {
     // texto simples: o navegador não precisa perguntar antes (sem "preflight"), que o Apps Script não responde
@@ -257,7 +257,7 @@ function pedirLogin() { if (!ST.dados) telaLogin(); else { renovarLogin(); pinta
 async function sairDeVez(msg) {
   ST.sessao = null; ST.dados = null; ST.dre = null; ST.recusados = []; ST.erroLogin = msg || ''; R = null; DV.per = ''; Object.keys(DREC).forEach(k => delete DREC[k]);
   try { if (gis) google.accounts.id.disableAutoSelect(); } catch (e) { }
-  await Promise.all([BD.del('sessao'), BD.del('dados'), BD.del('recusados'), BD.del('rascunho'), BD.del('dre'), BD.del('drefiltro'), BD.del('drecache')]);
+  await Promise.all([BD.del('sessao'), BD.del('dados'), BD.del('recusados'), BD.del('rascunho'), BD.del('dre'), BD.del('drefiltro'), BD.del('drecache'), apagarDocsDoCelular()]);
   tela();
 }
 function telaLogin() {
@@ -302,12 +302,14 @@ function tela() {
   if (ST.aba === 'dre' && !temDre()) ST.aba = 'lista';
   if (ST.aba === 'cart' && !temCarteira()) ST.aba = 'lista';
   if (ST.aba === 'fluxo' && !temFluxo()) ST.aba = 'lista';
+  if ((ST.aba === 'docs' || ST.aba === 'inv') && !temDocs()) ST.aba = 'lista';
+  if (!temDocs() && (DC.lista || Object.keys(DC.off).length)) apagarDocsDoCelular();   // perdeu o acesso: os documentos saem do celular
   if (!temDre() && (ST.dre || Object.keys(DREC).length)) { ST.dre = null; DV.per = ''; limparDreCache(); guardar('dre'); }   // perdeu o acesso: o DRE sai do celular
   document.querySelectorAll('.abas [data-aba]').forEach(b => b.setAttribute('aria-current', b.dataset.aba === ST.aba ? 'page' : 'false'));
   const mais = $('#abaMais'); if (mais) mais.setAttribute('aria-current', ABAS_MAIS.includes(ST.aba) ? 'page' : 'false');
-  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.dre ? 'Classificar conta do DRE' : R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : ST.aba === 'cart' ? 'Carteira' : ST.aba === 'fluxo' ? 'Fluxo de caixa' : 'Conta';
+  $('#titulo').firstChild.textContent = ST.aba === 'novo' ? (R && R.dre ? 'Classificar conta do DRE' : R && R.id ? 'Editar lançamento' : 'Novo lançamento') : ST.aba === 'lista' ? 'Lançamentos' : ST.aba === 'pers' ? 'Personal' : ST.aba === 'rel' ? 'RDV' : ST.aba === 'dre' ? 'DRE' : ST.aba === 'cart' ? 'Carteira' : ST.aba === 'fluxo' ? 'Fluxo de caixa' : ST.aba === 'docs' ? 'Documentos' : ST.aba === 'inv' ? 'Investimentos' : 'Conta';
   $('#quem').textContent = ST.dados.usuario ? ST.dados.usuario.nome : '';
-  if (ST.aba === 'novo') telaNovo(); else if (ST.aba === 'lista') telaLista(); else if (ST.aba === 'pers') telaPers(); else if (ST.aba === 'rel') telaRel(); else if (ST.aba === 'dre') telaDre(); else if (ST.aba === 'cart') telaCarteira(); else if (ST.aba === 'fluxo') telaFluxo(); else telaConta();
+  if (ST.aba === 'novo') telaNovo(); else if (ST.aba === 'lista') telaLista(); else if (ST.aba === 'pers') telaPers(); else if (ST.aba === 'rel') telaRel(); else if (ST.aba === 'dre') telaDre(); else if (ST.aba === 'cart') telaCarteira(); else if (ST.aba === 'fluxo') telaFluxo(); else if (ST.aba === 'docs') telaDocs(); else if (ST.aba === 'inv') telaInv(); else telaConta();
 }
 const faixaTeste = () => ST.dados.modoTeste ? '<div class="faixa" role="note"><span><b>Modo teste.</b> O que for lançado aqui fica no app e no painel, mas ainda não entra na conciliação nem na DRE.</span></div>' : '';
 
@@ -319,6 +321,21 @@ const faixaTeste = () => ST.dados.modoTeste ? '<div class="faixa" role="note"><s
 const PP_ENT = 'PIXPARC-ENT', PP_SO = 'PIXPARC';
 const ehPP = id => id === PP_ENT || id === PP_SO;
 const podePP = () => ehAdmin() || !!(ST.dados && ST.dados.usuario && ST.dados.usuario.fluxo);
+/* ---------- Conta do Pix (v24) ----------
+   Forma "Pix": escolhe de qual conta saiu (Itaú, Caixa, Sicoob Pessoal, Sicoob H Morais), com a logo do banco; a última usada já vem marcada.
+   A conciliação procura o Pix no extrato dessa conta. Vale também para a entrada no Pix do "Entrada + Pix Parcelado". */
+const CONTAS_PIX = [['itau', 'Itaú', 'Itaú'], ['caixa', 'Caixa', 'Caixa'], ['pes', 'Sicoob Pessoal', 'Sicoob'], ['hm', 'Sicoob H Morais', 'Sicoob']];
+const nomeContaPix = c => (CONTAS_PIX.find(x => x[0] === c) || [])[1] || '';
+const ehPixForma = id => !!id && !ehPP(id) && normTxt(formaNome(id)).replace(/[^a-z]/g, '') === 'pix';
+const ultimaContaPix = () => { try { const c = localStorage.getItem('hm-conta-pix') || ''; return nomeContaPix(c) ? c : ''; } catch (e) { return ''; } };
+function logoBanco(b) {
+  const L = (ST.dados && ST.dados.bancos && ST.dados.bancos.logos) || {}, k = Object.keys(L).find(x => normTxt(x) === normTxt(b)), src = k && L[k];
+  return src && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/.test(src) ? `<img class="lgf" src="${src}" alt="">` : `<span class="lgf ic gen" aria-hidden="true">${ICO_CARTAO}</span>`;
+}
+const blocoContaPix = (sel, attr, rot) => `<div class="campo"><span class="rot">${rot}</span><div class="cpix" role="group" aria-label="${rot}">${CONTAS_PIX.map(([k, t, b]) => `<button type="button" ${attr}="${k}" aria-pressed="${sel === k}">${logoBanco(b)}<span>${t}</span></button>`).join('')}</div></div>`;
+function ligarContaPix(attr, set) {
+  document.querySelectorAll(`[${attr}]`).forEach(b => b.onclick = () => { set(b.getAttribute(attr)); document.querySelectorAll(`[${attr}]`).forEach(x => x.setAttribute('aria-pressed', String(x === b))); salvaRascunho(); });
+}
 const itensForma = (atual, semPP) => itensLista('forma', atual).filter(x => !ehPP(x.v) || (!semPP && x.v === atual) || (!semPP && podePP()));
 /** Soma k meses a uma data, mantendo o dia (31/01 + 1 → 28/02). */
 const somaMesDia = (iso, k) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1 + k, d = +iso.slice(8, 10), a = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12, ult = new Date(a, mm + 1, 0).getDate(); return a + '-' + String(mm + 1).padStart(2, '0') + '-' + String(Math.min(d, ult)).padStart(2, '0'); };
@@ -348,6 +365,7 @@ function blocoPP() {
       <div class="pp-dois"><div class="campo"><label class="rot" for="ppEnt">Entrada</label><input class="pp-in" id="ppEnt" inputmode="numeric" value="${brl(P.ent.v)}"></div>
         <div class="campo"><label class="rot" for="ppEntD">Paga em</label><input type="date" class="pp-in" id="ppEntD" value="${esc(P.ent.d.slice(0, 10))}"></div></div>
       <div class="campo"><span class="rot">Forma de pagamento da entrada</span><button type="button" class="sel" id="ppEntF" aria-haspopup="dialog">${iconeForma(P.ent.f)}<span class="${fe ? '' : 'vazio'}">${esc(fe || 'Escolher')}</span>${CHEV}</button></div>
+      ${ehPixForma(P.ent.f) ? blocoContaPix(P.ent.c || '', 'data-cpe', 'Conta de onde saiu a entrada') : ''}
       ${cred ? `<div class="campo"><span class="rot">Parcelas da entrada no cartão</span><div class="passo"><button type="button" id="ppEm" aria-label="Menos parcelas na entrada">−</button><b id="ppEt">${P.ent.n}× de ${brl(Math.round((P.ent.v || 0) / P.ent.n))}</b><button type="button" id="ppEM" aria-label="Mais parcelas na entrada">+</button></div></div>` : ''}
     </div>` : ''}
     <div class="campo"><span class="rot">Parcelas ${comEnt ? 'do restante ' : ''}no Pix</span><div class="passo"><button type="button" id="ppNm" aria-label="Menos parcelas">−</button><b id="ppNt">${ppResumo(P)}</b><button type="button" id="ppNM" aria-label="Mais parcelas">+</button></div></div>
@@ -359,7 +377,7 @@ function blocoPP() {
 }
 function listaPP() {
   const P = R.pp, comEnt = R.formaId === PP_ENT, fe = formaNome(P.ent.f), pg = P.pagas || {}, dif = R.valor - ppSoma();
-  return `<div class="pp-lista">${comEnt ? `<div class="r ent"><span class="n">Entr.</span><span class="d">${ddmmaaaa(P.ent.d.slice(0, 10))} <small>· ${esc(fe ? formaPgCurta(P.ent.f) + (ehCredito(fe) ? ' · ' + P.ent.n + '×' : '') : 'escolha a forma')}</small></span><span class="v">${brl(P.ent.v || 0)}</span></div>` : ''}
+  return `<div class="pp-lista">${comEnt ? `<div class="r ent"><span class="n">Entr.</span><span class="d">${ddmmaaaa(P.ent.d.slice(0, 10))} <small>· ${esc(fe ? formaPgCurta(P.ent.f) + (ehPixForma(P.ent.f) && P.ent.c ? ' · ' + nomeContaPix(P.ent.c) : '') + (ehCredito(fe) ? ' · ' + P.ent.n + '×' : '') : 'escolha a forma')}</small></span><span class="v">${brl(P.ent.v || 0)}</span></div>` : ''}
     ${P.par.map((p, i) => pg[i + 1] ? `<div class="r paga"><span class="n">${i + 1}/${P.n}</span><span class="d">${ddmmaaaa(p.d)} <small>· paga em ${ddmm(pg[i + 1])}</small></span><span class="v">${brl(p.v)}</span><span class="ed" aria-hidden="true">✓</span></div>`
       : `<button type="button" class="r" data-ppi="${i}" aria-label="Parcela ${i + 1}: ${ddmmaaaa(p.d)}, ${brl(p.v)}. Toque para alterar"><span class="n">${i + 1}/${P.n}</span><span class="d">${ddmmaaaa(p.d)} <small>· ${semDia(p.d)}</small></span><span class="v${p.v > 0 ? '' : ' neg'}">${brl(p.v)}</span><span class="ed" aria-hidden="true">✎</span></button>`).join('')}</div>
     <div class="pp-tot${dif ? ' dif' : ''}" role="status">${dif === 0 ? `<span>${comEnt ? 'Entrada ' + brl(P.ent.v || 0) + ' + ' : ''}${ppResumo(P)}</span><span>= ${brl(R.valor)} ✓</span>`
@@ -399,7 +417,8 @@ function ligarPP() {
   const refaz = () => { ppGerar(); salvaRascunho(); pintaListaPP(); };
   const ent = $('#ppEnt'); if (ent) dinheiro(ent, c => { P.ent.v = c; refaz(); });
   const ed = $('#ppEntD'); if (ed) ed.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(ed.value)) { P.ent.d = ed.value + (P.ent.d.slice(10) || 'T12:00'); salvaRascunho(); pintaListaPP(); } };
-  const ef = $('#ppEntF'); if (ef) ef.onclick = async () => { const v = await escolher('Forma de pagamento da entrada', itensForma(P.ent.f, true), P.ent.f, { recentes: formasRecentes().filter(x => !ehPP(x)), rotuloRecentes: 'Usadas recentemente', rotuloTodos: 'Todas', icone: iconeForma }); if (v == null) return; P.ent.f = v; if (!ehCredito(formaNome(v))) P.ent.n = 1; salvaRascunho(); tela(); };
+  const ef = $('#ppEntF'); if (ef) ef.onclick = async () => { const v = await escolher('Forma de pagamento da entrada', itensForma(P.ent.f, true), P.ent.f, { recentes: formasRecentes().filter(x => !ehPP(x)), rotuloRecentes: 'Usadas recentemente', rotuloTodos: 'Todas', icone: iconeForma }); if (v == null) return; P.ent.f = v; if (!ehCredito(formaNome(v))) P.ent.n = 1; if (ehPixForma(v) && !P.ent.c) P.ent.c = ultimaContaPix(); salvaRascunho(); tela(); };
+  ligarContaPix('data-cpe', c => { P.ent.c = c; });
   const em = $('#ppEm'), eM = $('#ppEM');
   if (em) { em.onclick = () => { P.ent.n = Math.max(1, P.ent.n - 1); salvaRascunho(); pintaListaPP(); }; eM.onclick = () => { P.ent.n = Math.min(24, P.ent.n + 1); salvaRascunho(); pintaListaPP(); }; }
   const minN = Math.max(1, ...Object.keys(P.pagas || {}).map(Number));
@@ -409,7 +428,7 @@ function ligarPP() {
   document.querySelectorAll('[data-ppc]').forEach(b => b.onclick = () => { P.cart = b.dataset.ppc; document.querySelectorAll('[data-ppc]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); salvaRascunho(); });
   ligarListaPP();
 }
-const novoRascunho = () => ({ id: null, versao: null, data: agoraLocal(), valor: 0, desc: '', estabId: '', formaId: '', parcelas: 1, obs: '', foto: null, miniatura: null, fotoId: '', tirarFoto: false, dividir: false, partes: [parteVazia()] });
+const novoRascunho = () => ({ id: null, versao: null, data: agoraLocal(), valor: 0, desc: '', estabId: '', formaId: '', contaPix: '', parcelas: 1, obs: '', foto: null, miniatura: null, fotoId: '', tirarFoto: false, dividir: false, partes: [parteVazia()] });
 const parteVazia = () => ({ planoId: '', valor: 0, viagemId: '', unidadeId: '', verba: false, valorVerba: 0, fazendaId: '' });
 const somaPartes = () => R.partes.reduce((a, p) => a + (p.valor || 0), 0);
 const salvaRascunho = () => { guardar('rascunho'); };
@@ -452,6 +471,7 @@ function telaNovo() {
   </div>
   <div class="cartao">
     <div class="campo"><span class="rot">Forma de pagamento</span><button type="button" class="sel" id="forma" aria-haspopup="dialog">${iconeForma(R.formaId)}<span class="${forma ? '' : 'vazio'}">${esc(forma || 'Escolher')}</span>${CHEV}</button></div>
+    ${ehPixForma(R.formaId) ? blocoContaPix(R.contaPix || '', 'data-cpx', 'Conta de onde saiu o Pix') : ''}
     ${ehPP(R.formaId) && R.pp ? blocoPP() : ''}
     ${ehCredito(forma) ? `<div class="campo"><span class="rot">Parcelas</span><div class="passo"><button type="button" id="pmenos" aria-label="Menos parcelas">−</button><b id="parcTxt">${txtParc()}</b><button type="button" id="pmais" aria-label="Mais parcelas">+</button></div></div>` : ''}
     <div class="campo"><span class="rot">Estabelecimento</span><button type="button" class="sel" id="estab" aria-haspopup="dialog"><span class="${R.estabId ? '' : 'vazio'}">${esc(nomeOpcao('estabelecimento', R.estabId) || 'Escolher (opcional)')}</span>${CHEV}</button></div>
@@ -514,10 +534,12 @@ function ligarNovo() {
   $('#forma').onclick = async () => {
     const v = await escolher('Forma de pagamento', itensForma(R.formaId, !!R.dre), R.formaId, { recentes: formasRecentes().filter(x => !ehPP(x) || (podePP() && !R.dre)), rotuloRecentes: 'Usadas recentemente', rotuloTodos: 'Todas', icone: iconeForma });
     if (v == null) return; R.formaId = v; if (!ehCredito(formaNome(v))) R.parcelas = 1;
+    if (ehPixForma(v) && !R.contaPix) R.contaPix = ultimaContaPix();
     if (ehPP(v)) { if (!R.pp) R.pp = ppNovo(); ppGerar(); }
     ref();
   };
   ligarPP();
+  ligarContaPix('data-cpx', c => { R.contaPix = c; });
   $('#estab').onclick = async () => { const v = await escolher('Estabelecimento', itensLista('estabelecimento', R.estabId, true), R.estabId, { limpar: 'Sem estabelecimento' }); if (v == null) return; R.estabId = v; ref(); };
   const pm = $('#pmenos'), pM = $('#pmais');
   if (pm) { pm.onclick = () => { R.parcelas = Math.max(1, R.parcelas - 1); ref(); }; pM.onclick = () => { R.parcelas = Math.min(24, R.parcelas + 1); ref(); }; }
@@ -580,6 +602,7 @@ async function salvar() {
   if (semUni >= 0) return erro('Escolha a Unidade Farid.');
   if (vb >= 0) { const p = R.partes[vb]; return erro(!p.valorVerba ? 'Informe o valor da verba diretor.' : `A verba diretor (${brl(p.valorVerba)}) não pode passar do valor em ${planoNome(p.planoId)} (${brl(valorDaParte(vb))}).`); }
   if (!R.formaId) return erro('Escolha a forma de pagamento.');
+  if (ehPixForma(R.formaId) && !nomeContaPix(R.contaPix)) return erro('Escolha a conta de onde saiu o Pix.');
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(R.data)) return erro('Informe a data e a hora.');
   const id = R.id || uuid();
   const partes = (R.dividir ? R.partes : [Object.assign({}, R.partes[0], { valor: R.valor })]).map(p => {
@@ -587,6 +610,7 @@ async function salvar() {
     return { planoId: p.planoId, valor: p.valor, viagemId: ex.viagem ? p.viagemId : '', unidadeId: ex.farid ? p.unidadeId : '', verba: ex.farid && p.verba, valorVerba: ex.farid && p.verba ? p.valorVerba : 0, fazendaId: ex.fazenda ? p.fazendaId : '' };
   });
   const dados = { id, data: R.data, valor: R.valor, desc: R.desc.trim(), estabId: R.estabId, formaId: R.formaId, parcelas: ehCredito(formaNome(R.formaId)) ? R.parcelas : 1, obs: R.obs.trim(), partes };
+  if (ehPixForma(R.formaId)) { dados.contaPix = R.contaPix; try { localStorage.setItem('hm-conta-pix', R.contaPix); } catch (e) { } }
   if (ehPP(R.formaId)) {   // v23: Pix parcelado — mesmas regras do painel
     const P = R.pp, comEnt = R.formaId === PP_ENT;
     if (!podePP()) return erro('Pix parcelado é só para quem vê o Fluxo de caixa.');
@@ -596,6 +620,7 @@ async function salvar() {
       if (P.ent.v >= R.valor) return erro('A entrada precisa ser menor que o total da compra.');
       if (!P.ent.f) return erro('Escolha a forma de pagamento da entrada.');
       if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(P.ent.d)) return erro('Informe a data da entrada.');
+      if (ehPixForma(P.ent.f) && !nomeContaPix(P.ent.c)) return erro('Escolha a conta de onde saiu a entrada.');
     }
     if (P.par.some(p => !(p.v > 0))) return erro('Toda parcela precisa ter valor. Ajuste as parcelas.');
     if (P.par.some((p, i) => i && p.d < P.par[i - 1].d)) return erro('As parcelas precisam estar em ordem de data.');
@@ -603,6 +628,7 @@ async function salvar() {
     dados.parcelas = 1;
     dados.pp = { cart: P.cart, par: P.par.map(p => ({ d: p.d, v: p.v })) };
     if (comEnt) dados.pp.ent = { v: P.ent.v, d: P.ent.d, f: P.ent.f, n: ehCredito(formaNome(P.ent.f)) ? P.ent.n : 1 };
+    if (comEnt && ehPixForma(P.ent.f)) { dados.pp.ent.c = P.ent.c; try { localStorage.setItem('hm-conta-pix', P.ent.c); } catch (e) { } }
     try { localStorage.setItem('hm-pp-cart', P.cart); } catch (e) { }
   }
   if (R.foto) dados.foto = R.foto; else if (R.tirarFoto) dados.tirarFoto = true;
@@ -720,7 +746,7 @@ function linhasExport(ls, soPlano) {
       const det = [p.viagemId && 'Viagem: ' + nomeOpcao('tipo_viagem', p.viagemId), p.unidadeId && 'Unidade Farid: ' + nomeOpcao('unidade_farid', p.unidadeId),
         p.unidadeId && p.verba && 'Verba diretor: ' + brl(p.valorVerba), p.fazendaId && 'Fazenda: ' + nomeOpcao('tipo_fazenda', p.fazendaId)].filter(Boolean).join(' · ');
       out.push([l.data, l.desc, planoNome(p.planoId) || p.plano || '', p.valor / 100, l.valor / 100, l.partes.length > 1 ? i + '/' + l.partes.length : '',
-        formaNome(l.formaId), l.parcelas || 1, l.estabId ? nomeOpcao('estabelecimento', l.estabId) : '', det, l.usuario || '', situacaoTxt(l), l.obs || '', l.id]);
+        formaNome(l.formaId) + (l.contaPix ? ' · ' + nomeContaPix(l.contaPix) : ''), l.parcelas || 1, l.estabId ? nomeOpcao('estabelecimento', l.estabId) : '', det, l.usuario || '', situacaoTxt(l), l.obs || '', l.id]);
     });
   });
   return out;
@@ -816,7 +842,7 @@ function telaLista() {
   <div class="resumo"><div><small>${ls.length} lançamento${ls.length === 1 ? '' : 's'}${F.plano ? ' · só a parte de ' + esc(planoNome(F.plano)) : ''}</small><b>${brl(tot)}</b></div>${ls.length ? `<div class="acs"><button type="button" class="pp-btn ic" id="exportar" aria-haspopup="dialog" aria-label="Exportar lançamentos" title="Exportar lançamentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button><button type="button" class="pp-btn" id="porPlano" aria-haspopup="dialog" aria-label="Gastos por plano"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Plano</button><button type="button" class="pp-btn" id="porForma" aria-haspopup="dialog" aria-label="Gastos por forma de pagamento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg>Pagamento</button></div>` : `<small>${ST.online ? (veTodos() ? 'Lançamentos do app' : 'Seus lançamentos') : 'Cópia salva no celular'}</small>`}</div>
   ${Object.keys(porDia).length ? Object.entries(porDia).map(([d, l]) => `<div class="dia"><span>${nomeDia(d)}</span><span>${brl(l.reduce((a, x) => a + valorFiltrado(x), 0))}</span></div>${l.map(x => `
     <button type="button" class="item" data-ver="${esc(x.id)}"><span class="av ${x.dono === eu() ? '' : 'g'}" title="${esc(x.usuario)}">${esc((x.usuario || '?')[0])}${seloForma(x.formaId)}</span>
-      <span class="txt"><b>${esc(x.desc)}</b><small>${esc(x.partes.map(p => planoNome(p.planoId) || p.plano).join(' + '))}${x.partes.length > 1 ? ' · dividida' : ''}</small><small>${esc(formaNome(x.formaId))}${x.pp ? ' · ' + x.pp.par.length + '×' : x.parcelas > 1 ? ' · ' + x.parcelas + '×' : ''}</small></span>
+      <span class="txt"><b>${esc(x.desc)}</b><small>${esc(x.partes.map(p => planoNome(p.planoId) || p.plano).join(' + '))}${x.partes.length > 1 ? ' · dividida' : ''}</small><small>${esc(formaNome(x.formaId))}${x.contaPix ? ' · ' + esc(nomeContaPix(x.contaPix)) : ''}${x.pp ? ' · ' + x.pp.par.length + '×' : x.parcelas > 1 ? ' · ' + x.parcelas + '×' : ''}</small></span>
       <span class="dir"><b>${brl(valorFiltrado(x))}</b><br>${etiqueta(x)}</span></button>`).join('')}`).join('')
     : '<div class="vazio">Nenhum lançamento com esses filtros.</div>'}`;
   document.querySelectorAll('[data-mes]').forEach(b => b.onclick = () => { F.mes = b.dataset.mes; tela(); });
@@ -841,7 +867,7 @@ function detalhe(l) {
   const f = abrirFolha(`<div class="folha-cab"><h3>${esc(l.desc)}<span>${brl(l.valor)}</span></h3></div><div class="folha-corpo det">
     ${tag}
     <dl><dt>Data</dt><dd>${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</dd><dt>Lançado por</dt><dd>${esc(l.usuario)}</dd>${l.alteradoPor ? `<dt>Alterado por</dt><dd>${esc(l.alteradoPor)}</dd>` : ''}
-      <dt>Pagamento</dt><dd>${esc(formaNome(l.formaId))}${l.parcelas > 1 && !l.pp ? ' · ' + l.parcelas + '×' : ''}</dd>${l.estabId ? `<dt>Estabelecimento</dt><dd>${esc(nomeOpcao('estabelecimento', l.estabId))}</dd>` : ''}${l.obs ? `<dt>Observação</dt><dd>${esc(l.obs)}</dd>` : ''}</dl>
+      <dt>Pagamento</dt><dd>${esc(formaNome(l.formaId))}${l.contaPix ? ' · ' + esc(nomeContaPix(l.contaPix)) : ''}${l.parcelas > 1 && !l.pp ? ' · ' + l.parcelas + '×' : ''}</dd>${l.estabId ? `<dt>Estabelecimento</dt><dd>${esc(nomeOpcao('estabelecimento', l.estabId))}</dd>` : ''}${l.obs ? `<dt>Observação</dt><dd>${esc(l.obs)}</dd>` : ''}</dl>
     ${l.pp ? detalhePP(l) : ''}
     <div class="cartao" style="padding:12px"><span class="rot">${l.partes.length > 1 ? 'Dividida em ' + l.partes.length + ' planos' : 'Plano de contas'}</span>
       ${l.partes.map(p => `<dl><dt style="color:var(--navy);font-weight:800">${esc(planoNome(p.planoId) || p.plano)}</dt><dd>${brl(p.valor)}</dd>${extras(p)}</dl>`).join('<hr style="border:0;border-top:1px dashed var(--line);margin:4px 0">')}</div>
@@ -871,7 +897,7 @@ function detalhe(l) {
   if (!pode) return;
   f.querySelector('#ed').onclick = () => {
     fecharFolha();
-    R = { id: l.id, dono: l.dono, donoNome: l.usuario, versao: l.status === 'fila' || l.status === 'erro' ? (ST.dados.lancamentos.find(x => x.id === l.id) || {}).versao || null : l.versao, data: l.data, valor: l.valor, desc: l.desc, estabId: l.estabId, formaId: l.formaId, parcelas: l.parcelas, obs: l.obs,
+    R = { id: l.id, dono: l.dono, donoNome: l.usuario, versao: l.status === 'fila' || l.status === 'erro' ? (ST.dados.lancamentos.find(x => x.id === l.id) || {}).versao || null : l.versao, data: l.data, valor: l.valor, desc: l.desc, estabId: l.estabId, formaId: l.formaId, contaPix: l.contaPix || '', parcelas: l.parcelas, obs: l.obs,
       foto: null, miniatura: l.miniatura || null, fotoId: l.fotoId || '', tirarFoto: false, dividir: l.partes.length > 1, partes: l.partes.map(p => Object.assign(parteVazia(), p)),
       pp: l.pp ? { ent: l.pp.ent ? Object.assign({}, l.pp.ent) : { v: 0, d: l.data, f: '', n: 1 }, cart: l.pp.cart, n: l.pp.par.length, venc1: l.pp.par[0].d, par: l.pp.par.map(p => ({ d: p.d, v: p.v })), pagas: Object.assign({}, l.pp.pagas || {}) } : null };
     // foto nova ainda na fila: continua indo junto
@@ -888,7 +914,7 @@ function detalhe(l) {
 function detalhePP(l) {
   const P = l.pp, pg = P.pagas || {}, nPg = Object.keys(pg).length, cart = { hm: 'Sicoob H Morais', pes: 'Sicoob Pessoal' }[P.cart] || '';
   return `<div class="cartao" style="padding:12px"><span class="rot">${P.ent ? 'Entrada e parcelas no Pix' : 'Parcelas no Pix'} · ${nPg} de ${P.par.length} paga${P.par.length === 1 ? '' : 's'}</span>
-    <div class="pp-lista">${P.ent ? `<div class="r ent"><span class="n">Entr.</span><span class="d">${ddmmaaaa(P.ent.d.slice(0, 10))} <small>· ${esc(formaPgCurta(P.ent.f) || formaNome(P.ent.f))}${P.ent.n > 1 ? ' · ' + P.ent.n + '×' : ''}</small></span><span class="v">${brl(P.ent.v)}</span></div>` : ''}
+    <div class="pp-lista">${P.ent ? `<div class="r ent"><span class="n">Entr.</span><span class="d">${ddmmaaaa(P.ent.d.slice(0, 10))} <small>· ${esc(formaPgCurta(P.ent.f) || formaNome(P.ent.f))}${P.ent.c ? ' · ' + esc(nomeContaPix(P.ent.c)) : ''}${P.ent.n > 1 ? ' · ' + P.ent.n + '×' : ''}</small></span><span class="v">${brl(P.ent.v)}</span></div>` : ''}
       ${P.par.map((p, i) => `<div class="r${pg[i + 1] ? ' paga' : ''}"><span class="n">${i + 1}/${P.par.length}</span><span class="d">${ddmmaaaa(p.d)} <small>· ${pg[i + 1] ? 'paga em ' + ddmm(pg[i + 1]) : semDia(p.d)}</small></span><span class="v">${brl(p.v)}</span>${pg[i + 1] ? '<span class="ed" aria-hidden="true">✓</span>' : ''}</div>`).join('')}</div>
     <span class="mini">Parcelas pagas pela ${esc(cart)} · estão no Contas a pagar e no Fluxo de caixa.</span></div>`;
 }
@@ -1346,7 +1372,7 @@ function telaConta() {
 
 /* ================================================================== */
 /* Menu "Mais": RDV, DRE, Personal e Conta (janela que sobe)            */
-const ABAS_MAIS = ['rel', 'dre', 'cart', 'fluxo', 'pers', 'conta'];
+const ABAS_MAIS = ['rel', 'dre', 'cart', 'fluxo', 'pers', 'docs', 'inv', 'conta'];
 const temDre = () => ehAdmin();
 const IC_MAIS = {
   rel: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
@@ -1354,7 +1380,9 @@ const IC_MAIS = {
   pers: '<path d="M3 10v4M6 8v8M18 8v8M21 10v4M6 12h12"/>',
   conta: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
   cart: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.3"/>',
-  fluxo: '<path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/>'
+  fluxo: '<path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/>',
+  docs: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 13h8M8 16h5"/>',
+  inv: '<path d="M3 20h18"/><path d="M6 16v-4M11 16V8M16 16v-6"/><path d="M5 9l5-4 4 3 5-4"/>'
 };
 const milCurto = c => { const v = c / 100, a = Math.abs(v); return a >= 1000 ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : v.toLocaleString('pt-BR', { maximumFractionDigits: 0 }); };
 /** O que aparece no "Mais" para esta pessoa, com um número de cada. */
@@ -1378,18 +1406,25 @@ function itensMais() {
     let n = 0; try { const P = vista().pers; n = P.locais.filter(l => l.ativo).reduce((a, l) => a + resumoLocal(P, l.id).saldo, 0); } catch (e) { }
     out.push({ aba: 'pers', t: 'Personal', s: plural(n, 'aula', 'aulas'), cor: 'c3' });
   }
+  if (temDocs()) {
+    const n = DC.lista ? DC.lista.length : 0;
+    out.push({ aba: 'docs', t: 'Documentos', s: DC.lista ? plural(n, 'documento', 'documentos') : 'Pessoais e seguros', cor: 'c7' });
+    out.push({ aba: 'inv', t: 'Investimentos', s: '', breve: true, cor: 'c8' });
+  }
   out.push({ aba: 'conta', t: 'Conta', s: ((ST.dados.usuario || {}).nome || '').split(' ')[0] || 'Sessão', cor: 'c4' });
   return out;
 }
 function folhaMais() {
   if (!ST.dados) return;
   const its = itensMais();
-  const f = abrirFolha(`<div class="folha-cab"><h3>Mais</h3></div><div class="folha-corpo mais-folha" style="grid-template-columns:repeat(${Math.max(its.length, 2)},1fr)">
-    ${its.map(x => `<button type="button" class="mais-it" data-aba="${x.aba}" aria-current="${ST.aba === x.aba ? 'page' : 'false'}"><span class="mais-ic ${x.cor}"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC_MAIS[x.aba]}</svg></span><b>${x.t}</b><small>${esc(x.s)}</small></button>`).join('')}</div>`);
+  const g4 = its.length > 5;   // v24: com Documentos e Investimentos, grade de 4 colunas
+  const f = abrirFolha(`<div class="folha-cab"><h3>Mais</h3></div><div class="folha-corpo mais-folha${g4 ? ' g4' : ''}" style="grid-template-columns:repeat(${g4 ? 4 : Math.max(its.length, 2)},1fr)">
+    ${its.map(x => `<button type="button" class="mais-it" data-aba="${x.aba}" aria-current="${ST.aba === x.aba ? 'page' : 'false'}"><span class="mais-ic ${x.cor}"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC_MAIS[x.aba]}</svg></span><b>${x.t}</b><small>${x.breve ? '<span class="breve">em breve</span>' : esc(x.s)}</small></button>`).join('')}</div>`);
   f.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => irAba(b.dataset.aba));
 }
 function irAba(aba) {
   if (aba === 'rel') RL.tela = null;
+  if (aba === 'docs') { DC.seg = null; DC.q = ''; if (!DC.lista || Date.now() - DC.buscadoEm > 2 * 60e3) setTimeout(() => carregarDocs(), 0); }
   if (aba === 'dre') { DV.plano = null; const p = DV.per || (ST.dre && ST.dre.per); if (p && !DREC[p] && ST.dre && ST.dre.per === p) DREC[p] = ST.dre; if (p && DREC[p]) confereDre(p); }
   ST.aba = aba; fecharFolha(true); tela(); $('#corpo').scrollTop = 0;
 }
@@ -1948,6 +1983,420 @@ function folhaContaDre(D, l, E) {
   const df = f.querySelector('#dDesf'); if (df) df.onclick = () => enviar({ op: 'desfazer' }, df, 'Divisão desfeita');
 }
 
+/* ================================================================== */
+/* Documentos (v24): documentos pessoais e seguros                      */
+/* Só para quem tem a "Tela Documentos" (Usuários do App). A lista fica guardada no celular para ver sem internet; os arquivos,
+   só dos documentos com "Guardar no celular" ligado. Alterar e anexar precisam de internet.
+   Números marcados como escondidos (CPF, registro…) aparecem só ao tocar em "Mostrar" e voltam a esconder sozinhos.
+   Arquivos: PDF, JPG ou PNG até 10 MB (fotos são reduzidas no celular antes de subir). */
+const DC = { pasta: 'pes', q: '', seg: null, lista: null, carregando: false, erro: '', off: {}, buscadoEm: 0 };
+const ARQ_MEM = {};                       // arquivos já baixados nesta abertura do app
+const DOC_MAX = 10 * 1024 * 1024;
+const temDocs = () => !!(ST.dados && ST.dados.usuario && ST.dados.usuario.docs);
+const docPorId = id => (DC.lista || []).find(d => d.id === id);
+const svI = (p, w = 22) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const IC_DOC = {
+  pes: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>', seg: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  auto: '<path d="M5 16V11l2-5h10l2 5v5"/><path d="M3 16h18v3H3z"/><circle cx="7.5" cy="16" r="1.5"/><circle cx="16.5" cy="16" r="1.5"/>',
+  residencial: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+  vida: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+  tel: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+  wa: '<path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.3z"/><path d="M9 9.5c.5 2 2 3.6 4 4.3l1.3-1.2 2 .9-.5 1.8c-3.5.2-7.4-3.6-7.2-7.1L10.4 8l1 2z"/>',
+  volta: '<path d="M15 6l-6 6 6 6"/>', seta: '<path d="M9 6l6 6-6 6"/>', alerta: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
+  cam: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', gal: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+  pdf: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', cad: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'
+};
+const COR_SEG = { auto: 'background:#E8EEFB;color:var(--navy-2)', residencial: 'background:#FFF1D6;color:#8A5A10', vida: 'background:#FDE8EF;color:#A3245A', outro: 'background:#EDE7FB;color:#5B3FA8' };
+const TIPOS_SEG = [['auto', 'Auto'], ['residencial', 'Residencial'], ['vida', 'Vida'], ['outro', 'Outro']];
+const diasAte = iso => Math.round((Date.parse(iso + 'T12:00:00') - Date.parse(hojeISO() + 'T12:00:00')) / 864e5);
+const tamTxt = b => b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+const ehImg = m => /^image\//.test(m || '');
+const soDig = n => String(n || '').replace(/[^\d+]/g, '');
+const linkTel = n => 'tel:' + soDig(n);
+const linkWa = n => { let d = String(n || '').replace(/\D/g, ''); if (!/^\+/.test(String(n).trim()) && !/^55\d{10,11}$/.test(d)) d = '55' + d; return 'https://wa.me/' + d; };
+const offDe = id => DC.off[id];
+const guardarOff = () => BD.set('docoff', DC.off);
+
+/** Etiqueta do documento pessoal: validade, idade do comprovante e "no celular". */
+function etiquetasDoc(d) {
+  const t = [];
+  if (d.vence) { const n = diasAte(d.vence); t.push(n < 0 ? `<span class="dc-tag v">vencido em ${ddmmaaaa(d.vence)}</span>` : n <= 60 ? `<span class="dc-tag w">vence em ${plural(n, 'dia', 'dias')}</span>` : '<span class="dc-tag ok">válido</span>'); }
+  if (d.emitido) { const n = -diasAte(d.emitido); t.push(`<span class="dc-tag ${n > 90 ? 'w' : 'ok'}">${n <= 0 ? 'emitido hoje' : 'emitido há ' + plural(n, 'dia', 'dias')}</span>`); }
+  if (!d.arqs.length) t.push('<span class="dc-tag w">sem arquivo</span>');
+  if (offDe(d.id)) t.push('<span class="dc-tag off">no celular</span>');
+  return t.join('');
+}
+function etiquetaSeg(d) {
+  const f = d.seg && d.seg.fim; if (!f) return '';
+  const n = diasAte(f);
+  return n < 0 ? `<span class="sg-tag v">vencido em ${ddmmaaaa(f)}</span>` : n <= 30 ? `<span class="sg-tag w">vence em ${plural(n, 'dia', 'dias')}</span>` : `<span class="sg-tag ok">válido até ${ddmmaaaa(f)}</span>`;
+}
+const resumoDoc = d => d.resumo || d.info.filter(i => !i.s && i.v).slice(0, 2).map(i => i.v).join(' · ');
+const miniaturaDoc = d => { const a = d.arqs[0]; return !a ? '<span class="dc-th vz">+</span>' : a.mime === 'application/pdf' ? '<span class="dc-th pdf">PDF</span>' : '<span class="dc-th">FOTO</span>'; };
+function avisoVigencia(d) {
+  const f = d.seg && d.seg.fim; if (!f) return '';
+  const n = diasAte(f);
+  if (n < 0) return `<div class="aviso-v" role="note">${svI(IC_DOC.alerta, 18)}<span>Apólice vencida em ${ddmmaaaa(f)}. Se já renovou, toque em Editar e troque a vigência (e anexe a apólice nova).</span></div>`;
+  if (n <= 30) return `<div class="aviso-v w" role="note">${svI(IC_DOC.alerta, 18)}<span>A apólice vence em ${plural(n, 'dia', 'dias')} (${ddmmaaaa(f)}).</span></div>`;
+  return '';
+}
+/** Informações do documento: as escondidas mostram só "••••" até tocar em "Mostrar". */
+function infoBox(d) {
+  if (!d.info.length) return '<p class="mini">Nenhuma informação. Toque em Editar para incluir.</p>';
+  return `<div class="inf">${d.info.map((x, i) => `<div class="l"><span>${esc(x.r)}</span><b data-iv="${i}" class="${x.s ? 'esc' : ''}">${x.s ? (x.v ? '••••••••' : '<i>não preenchido</i>') : esc(x.v) || '—'}</b>${x.s && x.v ? `<button type="button" data-mostra="${i}" aria-label="Mostrar ${esc(x.r)}">Mostrar</button>` : ''}</div>`).join('')}</div>`;
+}
+function ligarInfo(raiz, d) {
+  raiz.querySelectorAll('[data-mostra]').forEach(b => {
+    const i = +b.dataset.mostra, alvo = raiz.querySelector(`[data-iv="${i}"]`);
+    b.onclick = async () => {
+      if (b.dataset.on) {
+        try { await navigator.clipboard.writeText(d.info[i].v); aviso(d.info[i].r + ' copiado'); } catch (e) { aviso('Não consegui copiar. Toque e segure o número para copiar.', true); }
+        return;
+      }
+      alvo.textContent = d.info[i].v; b.dataset.on = 1; b.textContent = 'Copiar'; b.setAttribute('aria-label', 'Copiar ' + d.info[i].r);
+      clearTimeout(b._t); b._t = setTimeout(() => { if (!alvo.isConnected) return; alvo.textContent = '••••••••'; delete b.dataset.on; b.textContent = 'Mostrar'; b.setAttribute('aria-label', 'Mostrar ' + d.info[i].r); }, 15000);
+    };
+  });
+}
+
+/* ---------- busca no painel e guarda no celular ---------- */
+function telaDocsNoLugar() { if (ST.aba !== 'docs' || $('.folha')) { if (ST.aba === 'docs' && !$('.folha')) tela(); return; } const c = $('#corpo'), y = c ? c.scrollTop : 0; tela(); const c2 = $('#corpo'); if (c2) c2.scrollTop = y; }
+async function carregarDocs() {
+  if (DC.carregando) return;
+  if (!ST.online || !tokenValido()) { if (!DC.lista) DC.erro = !ST.online ? 'Sem internet. Conecte para buscar os seus documentos pela primeira vez.' : 'Entre de novo para buscar os documentos.'; telaDocsNoLugar(); return; }
+  DC.carregando = true; DC.erro = ''; telaDocsNoLugar();
+  try { const r = await api('docs'); DC.lista = r.docs; DC.buscadoEm = Date.now(); await BD.set('docs', DC.lista); await limparArqsOrfaos(); }
+  catch (e) { DC.erro = e.rede ? 'Sem conexão com o painel.' : e.message; if (e.login) pedirLogin(); }
+  finally { DC.carregando = false; telaDocsNoLugar(); }
+}
+/** Documento alterado no painel: troca na lista (e no celular). */
+async function docAtualizado(doc) {
+  const i = DC.lista.findIndex(x => x.id === doc.id); if (i >= 0) DC.lista[i] = doc; else DC.lista.push(doc);
+  await BD.set('docs', DC.lista); await limparArqsOrfaos();
+}
+/** Arquivos guardados no celular de documentos que não existem mais (ou arquivos tirados): saem do celular. */
+async function limparArqsOrfaos() {
+  let mudou = false;
+  for (const id of Object.keys(DC.off)) {
+    const d = docPorId(id), ids = d ? d.arqs.map(a => a.id) : [];
+    for (const a of DC.off[id]) if (!ids.includes(a)) await BD.del('docarq:' + a);
+    if (!d) { delete DC.off[id]; mudou = true; }
+    else { const n = DC.off[id].filter(a => ids.includes(a)); if (n.length !== DC.off[id].length) { DC.off[id] = n; mudou = true; } }
+  }
+  if (mudou) await guardarOff();
+}
+async function apagarDocsDoCelular() {
+  const off = DC.off; DC.off = {}; DC.lista = null; DC.seg = null; Object.keys(ARQ_MEM).forEach(k => delete ARQ_MEM[k]);
+  for (const id of Object.keys(off)) for (const a of off[id] || []) await BD.del('docarq:' + a);
+  await Promise.all([BD.del('docs'), BD.del('docoff')]);
+}
+/** Conteúdo de um arquivo: do celular, da memória ou do painel. */
+async function pegaArq(d, a) {
+  if (ARQ_MEM[a.id]) return ARQ_MEM[a.id];
+  const g = await BD.get('docarq:' + a.id); if (g) return ARQ_MEM[a.id] = g;
+  if (!ST.online) throw erroDe('Sem internet: este arquivo não está guardado no celular.');
+  if (!tokenValido()) throw erroDe('Entre de novo para abrir o arquivo.', { login: true });
+  const r = await api('doc_arq', { id: d.id, arqId: a.id }, 180000);
+  const x = { nome: r.nome, mime: r.mime, b64: r.b64 }; ARQ_MEM[a.id] = x;
+  if (offDe(d.id)) { await BD.set('docarq:' + a.id, x); if (!DC.off[d.id].includes(a.id)) { DC.off[d.id].push(a.id); await guardarOff(); } }
+  return x;
+}
+const arqParaFile = x => { const bin = atob(x.b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new File([u8], x.nome, { type: x.mime }); };
+async function compartilharArqs(xs, titulo) {
+  const fs = xs.map(arqParaFile);
+  try { if (navigator.canShare && navigator.canShare({ files: fs })) { await navigator.share({ files: fs, title: titulo }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  fs.forEach(f => { const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); });
+}
+/** Abre um arquivo: foto na própria tela; PDF com o botão "Abrir PDF" (o celular abre no leitor dele). */
+async function abrirArq(d, a, voltar) {
+  let x;
+  const f = abrirFolha(`<div class="folha-cab"><h3 class="dc-h">${esc(a.nome)}<small>${esc(d.nome)} · ${tamTxt(a.tam)}</small></h3></div><div class="folha-corpo dc-ver"><div class="carregando"><i></i></div></div>`);
+  try { x = await pegaArq(d, a); }
+  catch (e) { if (!f.isConnected) return; f.querySelector('.dc-ver').innerHTML = `<p class="mini" role="alert" style="color:var(--neg);font-weight:700">${esc(e.message)}</p><button type="button" class="btn sec" id="dvVolta">Voltar</button>`; f.querySelector('#dvVolta').onclick = () => voltar ? voltar() : fecharFolha(); return; }
+  if (!f.isConnected) return;
+  const url = URL.createObjectURL(arqParaFile(x));
+  f.querySelector('.dc-ver').innerHTML = `${ehImg(x.mime) ? `<img src="${url}" alt="${esc(a.nome)}" class="dc-img">` : `<div class="dc-pdf">${svI(IC_DOC.pdf, 40)}<b>${esc(a.nome)}</b><span class="mini">PDF · ${tamTxt(a.tam)}</span></div>`}
+    <div class="dc-acoes">${ehImg(x.mime) ? '' : `<a class="btn pri" href="${url}" target="_blank" rel="noopener" download="${esc(x.nome)}">Abrir PDF</a>`}<button type="button" class="btn sec" id="dvComp">Compartilhar</button>${ehImg(x.mime) ? '<button type="button" class="btn sec" id="dvVolta">Voltar</button>' : ''}</div>
+    ${ehImg(x.mime) ? '' : '<button type="button" class="btn" id="dvVolta" style="color:var(--muted);min-height:36px">Voltar</button>'}`;
+  f.querySelector('#dvComp').onclick = () => compartilharArqs([x], d.nome);
+  f.querySelector('#dvVolta').onclick = () => { URL.revokeObjectURL(url); voltar ? voltar() : fecharFolha(); };
+}
+/** "Guardar no celular": baixa todos os arquivos do documento (para abrir sem internet) ou tira do celular. */
+async function guardarNoCelular(d, ligar, sw) {
+  if (!ligar) {
+    for (const a of (DC.off[d.id] || [])) await BD.del('docarq:' + a);
+    delete DC.off[d.id]; await guardarOff(); aviso('Arquivos tirados do celular'); return true;
+  }
+  if (!d.arqs.length) { DC.off[d.id] = []; await guardarOff(); aviso('Quando anexar um arquivo, ele já fica no celular'); return true; }
+  DC.off[d.id] = DC.off[d.id] || [];
+  try {
+    for (const [i, a] of d.arqs.entries()) {
+      if (sw) sw.closest('.dc-sw').querySelector('small').textContent = `Baixando ${i + 1} de ${d.arqs.length}…`;
+      const x = await pegaArq(d, a); await BD.set('docarq:' + a.id, x); if (!DC.off[d.id].includes(a.id)) DC.off[d.id].push(a.id);
+    }
+    await guardarOff(); aviso('Guardado no celular: abre mesmo sem internet'); return true;
+  } catch (e) {
+    for (const a of DC.off[d.id]) await BD.del('docarq:' + a);
+    delete DC.off[d.id]; await guardarOff(); aviso(e.message, true); return false;
+  }
+}
+const swCelular = d => `<div class="dc-sw"><span>Guardar no celular<small>${offDe(d.id) ? 'Abre mesmo sem internet' : 'Baixa os arquivos para abrir sem internet'}</small></span><button type="button" class="sw" role="switch" id="dcOff" aria-checked="${!!offDe(d.id)}" aria-label="Guardar no celular"></button></div>`;
+function ligarSwCelular(raiz, d, depois) {
+  const sw = raiz.querySelector('#dcOff'); if (!sw) return;
+  sw.onclick = async () => {
+    const ligar = sw.getAttribute('aria-checked') !== 'true'; sw.disabled = true; sw.setAttribute('aria-checked', String(ligar));
+    const ok = await guardarNoCelular(d, ligar, sw); sw.disabled = false;
+    if (!ok) sw.setAttribute('aria-checked', 'false');
+    sw.closest('.dc-sw').querySelector('small').textContent = offDe(d.id) ? 'Abre mesmo sem internet' : 'Baixa os arquivos para abrir sem internet';
+    if (depois) depois();
+  };
+}
+const podeAlterarDocs = () => { if (!ST.online) { aviso('Sem internet: alterar documentos precisa de conexão.', true); return false; } if (!tokenValido()) { folhaLogin(); return false; } return true; };
+async function trataErroDoc(e) {
+  aviso(e.rede ? 'Sem conexão com o painel. Tente de novo.' : e.message, true);
+  if (e.login) pedirLogin();
+  if (e.conflito) { fecharFolha(true); await carregarDocs(); }
+}
+
+/* ---------- tela ---------- */
+function telaDocs() {
+  if (!DC.lista) {
+    $('#corpo').innerHTML = DC.erro ? `<div class="cartao" style="text-align:center;gap:12px"><b style="color:var(--navy)">Documentos</b><span class="mini" role="alert">${esc(DC.erro)}</span><button type="button" class="btn pri" id="dcTenta">Tentar de novo</button></div>`
+      : '<div class="carregando" style="gap:14px;display:grid;justify-items:center"><i></i><span class="mini">Buscando os seus documentos…</span></div>';
+    const t = $('#dcTenta'); if (t) t.onclick = () => carregarDocs();
+    return;
+  }
+  if (DC.seg) { const d = docPorId(DC.seg); if (d) return telaSeguro(d); DC.seg = null; }
+  const pes = DC.lista.filter(d => d.pasta === 'pes'), seg = DC.lista.filter(d => d.pasta === 'seg');
+  const q = normTxt(DC.q), passa = d => !q || normTxt([d.nome, d.resumo, d.seg && d.seg.seguradora, ...d.info.filter(i => !i.s).map(i => i.r + ' ' + i.v)].join(' ')).includes(q);
+  const vis = (DC.pasta === 'pes' ? pes : seg).filter(passa);
+  const item = d => `<button type="button" class="dc-item" data-doc="${esc(d.id)}">${miniaturaDoc(d)}<span class="dc-txt"><b>${esc(d.nome)}</b><small>${esc(resumoDoc(d))}</small><span class="dc-tags">${etiquetasDoc(d)}</span></span>${svI(IC_DOC.seta, 18)}</button>`;
+  const cartaoSeg = d => { const t = (d.seg && d.seg.tels || [])[0];
+    return `<div class="sg-card"><button type="button" class="sg-top" data-seg="${esc(d.id)}"><span class="sg-ic" style="${COR_SEG[d.tipo] || COR_SEG.outro}">${svI(IC_DOC[d.tipo] || IC_DOC.seg)}</span><span class="sg-tx"><b>${esc(d.nome)}</b><small>${esc([d.seg && d.seg.seguradora, d.resumo].filter(Boolean).join(' · '))}</small>${etiquetaSeg(d)}${offDe(d.id) ? '<span class="sg-tag off">no celular</span>' : ''}</span>${svI(IC_DOC.seta, 18)}</button>
+      ${t ? `<a class="ligar mini" href="${esc(linkTel(t.n))}"><span class="li-ic">${svI(IC_DOC.tel, 18)}</span><span><b>Ligar · ${esc(t.r)}</b><small>${esc(t.n)}</small></span></a>` : ''}</div>`; };
+  $('#corpo').innerHTML = `<div class="dc-busca"><input type="search" class="busca" id="dcQ" placeholder="Buscar em ${DC.pasta === 'pes' ? 'Pessoais' : 'Seguros'}" value="${esc(DC.q)}" aria-label="Buscar documento"></div>
+    <div class="dc-pastas">
+      <button type="button" class="dc-pasta" data-pasta="pes" aria-pressed="${DC.pasta === 'pes'}"><span class="dp-ic" style="background:#E8EEFB;color:var(--navy-2)">${svI(IC_DOC.pes)}</span><b>Pessoais</b><small>${plural(pes.length, 'documento', 'documentos')}</small></button>
+      <button type="button" class="dc-pasta" data-pasta="seg" aria-pressed="${DC.pasta === 'seg'}"><span class="dp-ic" style="background:#EDE7FB;color:#5B3FA8">${svI(IC_DOC.seg)}</span><b>Seguros</b><small>${plural(seg.length, 'seguro', 'seguros')}</small></button></div>
+    <div class="dc-sec"><span>${DC.pasta === 'pes' ? 'Pessoais' : 'Seguros'}</span><button type="button" id="dcNovo">${DC.pasta === 'pes' ? '+ Adicionar' : '+ Novo seguro'}</button></div>
+    ${vis.length ? vis.map(DC.pasta === 'pes' ? item : cartaoSeg).join('')
+      : `<div class="dc-vazia"><div class="dv-ic">${svI(IC_DOC[DC.pasta], 26)}</div>${q ? `Nada com “${esc(DC.q)}”.` : DC.pasta === 'pes' ? '<b>Nenhum documento ainda</b><br>CNH, identidade, comprovante de endereço… Toque em “+ Adicionar”.' : '<b>Nenhum seguro ainda</b><br>Apólices do carro, da casa, de vida… Toque em “+ Novo seguro”.'}</div>`}
+    ${DC.carregando ? '<p class="mini" style="text-align:center">Atualizando…</p>' : DC.erro ? `<p class="mini" style="text-align:center;color:var(--warn)">${esc(DC.erro)} Mostrando o que está guardado no celular.</p>` : ''}`;
+  const qi = $('#dcQ'); qi.oninput = () => { DC.q = qi.value; const p = qi.selectionStart; telaDocs(); const n = $('#dcQ'); n.focus(); try { n.setSelectionRange(p, p); } catch (e) { } };
+  document.querySelectorAll('[data-pasta]').forEach(b => b.onclick = () => { DC.pasta = b.dataset.pasta; DC.q = ''; telaDocs(); });
+  document.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => detalheDoc(docPorId(b.dataset.doc)));
+  document.querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { DC.seg = b.dataset.seg; tela(); $('#corpo').scrollTop = 0; });
+  $('#dcNovo').onclick = () => formDoc(null, DC.pasta);
+}
+/** Arquivos do documento: miniaturas (foto guardada aparece) com "tirar". */
+function blocoArqs(d) {
+  const tile = (a, i) => { const x = ARQ_MEM[a.id], img = x && ehImg(x.mime) ? `data:${x.mime};base64,${x.b64}` : '';
+    return `<div class="dc-arq-t"><button type="button" class="dc-arq-b" data-arq="${i}" aria-label="Abrir ${esc(a.nome)}">${img ? `<img src="${img}" alt="">` : `<span class="dc-th ${a.mime === 'application/pdf' ? 'pdf' : ''}">${a.mime === 'application/pdf' ? 'PDF' : 'FOTO'}</span>`}<span class="nm">${esc(a.nome)}</span><small>${tamTxt(a.tam)}</small></button>
+      <button type="button" class="dc-arq-x" data-tira="${i}" aria-label="Tirar ${esc(a.nome)} do documento">${svI(IC_DOC.x, 14)}</button></div>`; };
+  return `<div class="dc-arqs">${d.arqs.map(tile).join('')}<button type="button" class="dc-arq-add" id="dcAnexa">${svI('<path d="M12 5v14M5 12h14"/>', 20)}<span>Anexar arquivo</span><small>PDF, JPG ou PNG · até 10 MB</small></button></div>`;
+}
+/** Fotos guardadas no celular aparecem na miniatura sem precisar abrir. */
+async function miniaturasDoCelular(raiz, d, voltar) {
+  if (!offDe(d.id)) return;
+  let mudou = false;
+  for (const a of d.arqs) if (!ARQ_MEM[a.id] && ehImg(a.mime)) { const g = await BD.get('docarq:' + a.id); if (g) { ARQ_MEM[a.id] = g; mudou = true; } }
+  const box = raiz.querySelector('.dc-arqs'); if (!mudou || !box || !box.isConnected) return;
+  box.outerHTML = blocoArqs(d); ligarArqs(raiz, d, voltar);
+}
+function ligarArqs(raiz, d, voltar) {
+  raiz.querySelectorAll('[data-arq]').forEach(b => b.onclick = () => abrirArq(d, d.arqs[+b.dataset.arq], voltar));
+  raiz.querySelectorAll('[data-tira]').forEach(b => b.onclick = async () => {
+    const a = d.arqs[+b.dataset.tira];
+    if (!b.dataset.c) { b.dataset.c = 1; b.classList.add('conf'); b.innerHTML = 'Tirar?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.c; b.classList.remove('conf'); b.innerHTML = svI(IC_DOC.x, 14); } }, 4000); return; }
+    if (!podeAlterarDocs()) return;
+    b.disabled = true; b.textContent = '…';
+    try { const r = await api('doc_arq_tirar', { id: d.id, versao: d.versao, arqId: a.id }); await docAtualizado(r.doc); aviso('Arquivo tirado do documento (continua guardado no Drive, em Removidos)'); voltar(); }
+    catch (e) { b.disabled = false; await trataErroDoc(e); }
+  });
+  const ad = raiz.querySelector('#dcAnexa'); if (ad) ad.onclick = () => folhaAnexar(d, voltar);
+}
+/** Detalhe de um documento pessoal (janela que sobe). */
+function detalheDoc(d) {
+  if (!d) return;
+  const f = abrirFolha(`<div class="folha-cab"><h3 class="dc-h">${esc(d.nome)}<small>Pessoais · ${plural(d.arqs.length, 'arquivo', 'arquivos')}</small></h3></div><div class="folha-corpo dc-det">
+    ${etiquetasDoc(d) ? `<div class="dc-tags" style="margin-bottom:10px">${etiquetasDoc(d)}</div>` : ''}
+    ${blocoArqs(d)}
+    <div class="dc-sub">Informações</div>${infoBox(d)}
+    ${d.tipo === 'endereco' ? '<p class="dica">A maioria dos lugares aceita comprovante de até 90 dias. Quando chegar a conta nova, anexe o arquivo novo, tire o antigo e atualize a data de emissão em Editar.</p>' : ''}
+    ${swCelular(d)}
+    <div class="dc-acoes"><button type="button" class="btn sec" id="dcComp" ${d.arqs.length ? '' : 'disabled'}>Compartilhar</button><button type="button" class="btn sec" id="dcEd">Editar</button></div></div>`);
+  const volta = () => detalheDoc(docPorId(d.id));
+  ligarInfo(f, d); ligarArqs(f, d, volta); miniaturasDoCelular(f, d, volta); ligarSwCelular(f, d, () => { if (ST.aba === 'docs') telaDocsNoLugar(); });
+  f.querySelector('#dcEd').onclick = () => formDoc(d);
+  ligarCompartilhar(f.querySelector('#dcComp'), d);
+}
+/** Compartilhar todos os arquivos: se ainda não estão no celular, baixa e pede um 2º toque (o celular exige o toque para compartilhar). */
+function ligarCompartilhar(b, d) {
+  if (!b) return;
+  b.onclick = async () => {
+    const prontos = d.arqs.every(a => ARQ_MEM[a.id]);
+    if (prontos) return compartilharArqs(d.arqs.map(a => ARQ_MEM[a.id]), d.nome);
+    const t = b.textContent; b.disabled = true; b.textContent = 'Preparando…';
+    try { for (const a of d.arqs) await pegaArq(d, a); b.textContent = 'Compartilhar agora'; }
+    catch (e) { b.textContent = t; aviso(e.message, true); }
+    b.disabled = false;
+  };
+}
+/** Página de um seguro (dentro da tela, com "Voltar"). */
+function telaSeguro(d) {
+  const s = d.seg || {}, tels = s.tels || [], t = tels[0];
+  $('#corpo').innerHTML = `<button type="button" class="voltar" id="sgVolta">${svI(IC_DOC.volta, 18)} Seguros</button>
+    <div class="sg-card"><div class="sg-top"><span class="sg-ic" style="${COR_SEG[d.tipo] || COR_SEG.outro}">${svI(IC_DOC[d.tipo] || IC_DOC.seg)}</span><span class="sg-tx"><b>${esc(d.nome)}</b><small>${esc([s.seguradora, d.resumo].filter(Boolean).join(' · '))}</small>${etiquetaSeg(d)}</span></div>
+      ${avisoVigencia(d)}
+      ${t ? `<a class="ligar" href="${esc(linkTel(t.n))}"><span class="li-ic">${svI(IC_DOC.tel, 20)}</span><span><b>Ligar para ${/assist|24h|central/i.test(t.r) ? 'a assistência 24h' : esc(t.r)}</b><small>${esc(t.n)}${s.uso ? ' · ' + esc(s.uso) : ''}</small></span></a>` : '<p class="mini">Sem telefone cadastrado. Toque em Editar para incluir.</p>'}</div>
+    ${tels.length ? `<div class="sg-sec">Telefones</div><div class="tels">${tels.map(x => `<a class="tel" href="${esc(x.wa ? linkWa(x.n) : linkTel(x.n))}" ${x.wa ? 'target="_blank" rel="noopener"' : ''}><span class="t"><b>${esc(x.n)}</b><small>${esc(x.r)}</small></span><span class="bt ${x.wa ? 'wa' : ''}" aria-hidden="true">${svI(x.wa ? IC_DOC.wa : IC_DOC.tel, 18)}</span></a>`).join('')}</div>` : ''}
+    <div class="sg-sec">Dados da apólice</div>
+    ${s.ini || s.fim ? `<div class="inf" style="margin-bottom:8px"><div class="l"><span>Vigência</span><b>${s.ini ? ddmmaaaa(s.ini) : '?'} a ${s.fim ? ddmmaaaa(s.fim) : '?'}</b></div></div>` : ''}
+    <div id="sgInfo">${infoBox(d)}</div>
+    ${(s.cob || []).length ? `<div class="sg-sec">Coberturas</div><div class="cob">${s.cob.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : ''}
+    <div class="sg-sec">Arquivos</div><div id="sgArqs">${blocoArqs(d)}</div>
+    <div style="margin-top:12px">${swCelular(d)}</div>
+    <div class="dc-acoes"><button type="button" class="btn sec" id="dcComp" ${d.arqs.length ? '' : 'disabled'}>Compartilhar arquivos</button><button type="button" class="btn sec" id="dcEd">Editar</button></div>`;
+  $('#sgVolta').onclick = () => { DC.seg = null; tela(); $('#corpo').scrollTop = 0; };
+  const c = $('#corpo'), volta = () => { fecharFolha(true); telaDocsNoLugar(); };
+  ligarInfo(c, d); ligarArqs(c, d, volta); miniaturasDoCelular(c, d, volta); ligarSwCelular(c, d);
+  $('#dcEd').onclick = () => formDoc(d);
+  ligarCompartilhar($('#dcComp'), d);
+}
+
+/* ---------- anexar ---------- */
+function folhaAnexar(d, voltar) {
+  const f = abrirFolha(`<div class="folha-cab"><h3 class="dc-h">Anexar arquivo<small>${esc(d.nome)}</small></h3></div><div class="folha-corpo" style="display:flex;flex-direction:column;gap:12px;padding:12px 14px 26px">
+    <div class="dc-arq3"><label class="btn sec" for="anCam">${svI(IC_DOC.cam)}Câmera</label><label class="btn sec" for="anGal">${svI(IC_DOC.gal)}Galeria</label><label class="btn sec" for="anPdf">${svI(IC_DOC.pdf)}PDF</label></div>
+    <input type="file" id="anCam" accept="image/*" capture="environment" hidden><input type="file" id="anGal" accept="image/jpeg,image/png,image/*" hidden><input type="file" id="anPdf" accept="application/pdf,.pdf" hidden>
+    <span class="mini">Foto da câmera ou da galeria (JPG/PNG) ou PDF, até 10 MB. Fotos são reduzidas no celular antes de enviar, sem perder a leitura.</span>
+    <div id="anSt" class="mini" role="status" aria-live="polite"></div>
+    <button type="button" class="btn" id="anVolta" style="color:var(--muted);min-height:36px">Voltar</button></div>`);
+  f.querySelector('#anVolta').onclick = () => voltar();
+  const st = f.querySelector('#anSt');
+  const pega = async e => {
+    const arq = e.target.files[0]; e.target.value = ''; if (!arq) return;
+    if (!podeAlterarDocs()) return;
+    f.querySelectorAll('label.btn').forEach(l => l.classList.add('off'));
+    try {
+      st.textContent = 'Preparando…';
+      const x = await prepararArqDoc(arq, d);
+      st.textContent = `Enviando ${tamTxt(x.tam)}… (pode levar alguns segundos)`;
+      const r = await api('doc_arq_add', { id: d.id, versao: d.versao, nome: x.nome, mime: x.mime, b64: x.b64 }, 240000);
+      const novo = r.doc.arqs.find(a => !d.arqs.some(b => b.id === a.id));
+      if (novo) { ARQ_MEM[novo.id] = { nome: novo.nome, mime: novo.mime, b64: x.b64 }; if (offDe(d.id)) { await BD.set('docarq:' + novo.id, ARQ_MEM[novo.id]); DC.off[d.id].push(novo.id); await guardarOff(); } }
+      await docAtualizado(r.doc); aviso('Arquivo anexado'); voltar();
+    } catch (er) { f.querySelectorAll('label.btn').forEach(l => l.classList.remove('off')); st.textContent = ''; if (er.rede || er.login || er.conflito) await trataErroDoc(er); else st.innerHTML = `<span style="color:var(--neg);font-weight:700">${esc(er.message)}</span>`; }
+  };
+  ['anCam', 'anGal', 'anPdf'].forEach(k => f.querySelector('#' + k).onchange = pega);
+}
+/** Lê o arquivo escolhido: PDF como está (até 10 MB); foto reduzida para até 2400 px em JPEG. */
+function prepararArqDoc(arq, d) {
+  const base = (arq.name || '').replace(/\.[a-z0-9]{2,5}$/i, '').trim(), n = d.arqs.length + 1;
+  if (arq.type === 'application/pdf' || /\.pdf$/i.test(arq.name || '')) {
+    if (arq.size > DOC_MAX) return Promise.reject(new Error('O PDF passa de 10 MB.'));
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({ nome: base || d.nome, mime: 'application/pdf', b64: String(r.result).split(',')[1], tam: arq.size }); r.onerror = () => rej(new Error('Não consegui ler o PDF.')); r.readAsDataURL(arq); });
+  }
+  if (!/^image\//.test(arq.type || '') && !/\.(jpe?g|png|heic)$/i.test(arq.name || '')) return Promise.reject(new Error('Só PDF, JPG ou PNG.'));
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(arq), img = new Image();
+    img.onload = () => {
+      try {
+        const k = Math.min(1, 2400 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        const b64 = c.toDataURL('image/jpeg', 0.85).split(',')[1], tam = Math.floor(b64.length * 3 / 4);
+        if (tam > DOC_MAX) throw new Error('A foto passa de 10 MB.');
+        res({ nome: /^(image|img|photo|foto)[\s_-]*\d*$/i.test(base) || !base ? d.nome + ' ' + n : base, mime: 'image/jpeg', b64, tam });
+      } catch (e) { rej(e); } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Não consegui abrir essa foto.')); };
+    img.src = url;
+  });
+}
+
+/* ---------- formulário (novo / editar) ---------- */
+function formDoc(d, pasta) {
+  pasta = d ? d.pasta : pasta;
+  const F = d ? JSON.parse(JSON.stringify(d)) : { id: '', versao: null, pasta, tipo: pasta === 'seg' ? 'auto' : 'outro', nome: '', resumo: '', vence: '', emitido: '', info: [{ r: '', v: '', s: 0 }], seg: pasta === 'seg' ? { seguradora: '', ini: '', fim: '', uso: '', tels: [{ r: 'Assistência 24h', n: '', wa: 0 }], cob: [] } : null, arqs: [] };
+  if (F.seg) F.cobTxt = (F.seg.cob || []).join('\n');
+  const ehSeg = pasta === 'seg';
+  const corpo = () => `<div class="folha-corpo dc-form">
+    ${ehSeg ? `<div class="campo"><span class="rot">Tipo</span><div class="seg" role="group" aria-label="Tipo de seguro">${TIPOS_SEG.map(([k, t]) => `<button type="button" data-tipo="${k}" aria-pressed="${F.tipo === k}">${t}</button>`).join('')}</div></div>` : ''}
+    <div class="campo"><label class="rot" for="fdNome">${ehSeg ? 'Nome do seguro' : 'Nome do documento'}</label><input type="text" id="fdNome" maxlength="60" value="${esc(F.nome)}" placeholder="${ehSeg ? 'Ex.: Auto · Haval H6' : 'Ex.: Passaporte'}"></div>
+    ${ehSeg ? `<div class="pp-dois"><div class="campo"><label class="rot" for="fdSgd">Seguradora</label><input type="text" id="fdSgd" maxlength="60" value="${esc(F.seg.seguradora)}"></div><div class="campo"><label class="rot" for="fdRes">Do quê</label><input type="text" id="fdRes" maxlength="120" value="${esc(F.resumo)}" placeholder="Ex.: casa em BH"></div></div>
+      <div class="pp-dois"><div class="campo"><label class="rot" for="fdIni">Início</label><input type="date" class="pp-in" id="fdIni" value="${esc(F.seg.ini)}"></div><div class="campo"><label class="rot" for="fdFim">Vence em</label><input type="date" class="pp-in" id="fdFim" value="${esc(F.seg.fim)}"></div></div>
+      <div class="campo"><span class="rot">Telefones · o 1º vira o botão “Ligar”</span><div id="fdTels">${F.seg.tels.map((t, i) => `<div class="tl-row"><input type="text" data-tr="${i}" maxlength="60" value="${esc(t.r)}" placeholder="Nome" aria-label="Nome do telefone ${i + 1}"><input type="tel" data-tn="${i}" maxlength="25" value="${esc(t.n)}" placeholder="Número" aria-label="Número ${i + 1}"><button type="button" class="tl-wa" data-tw="${i}" aria-pressed="${!!t.wa}" aria-label="WhatsApp">${svI(IC_DOC.wa, 16)}</button><button type="button" class="tl-x" data-tx="${i}" aria-label="Tirar o telefone ${i + 1}">${svI(IC_DOC.x, 16)}</button></div>`).join('')}</div>
+        <button type="button" class="btn sec" id="fdAddTel" style="min-height:40px">+ Telefone</button><span class="mini">Marque ${svI(IC_DOC.wa, 12)} nos números de WhatsApp.</span></div>
+      <div class="campo"><label class="rot" for="fdUso">O que a assistência faz (aparece no botão)</label><input type="text" id="fdUso" maxlength="80" value="${esc(F.seg.uso)}" placeholder="Ex.: guincho, pane, acidente"></div>
+      <div class="campo"><label class="rot" for="fdCob">Coberturas · uma por linha</label><textarea id="fdCob" rows="4">${esc(F.cobTxt)}</textarea></div>`
+    : `<div class="campo"><label class="rot" for="fdRes">Linha da lista (opcional)</label><input type="text" id="fdRes" maxlength="120" value="${esc(F.resumo)}" placeholder="Ex.: Categoria AB · vence em 14/06/2032"></div>
+      <div class="pp-dois"><div class="campo"><label class="rot" for="fdVen">Validade (opcional)</label><input type="date" class="pp-in" id="fdVen" value="${esc(F.vence)}"></div><div class="campo"><label class="rot" for="fdEmi">Emitido em (opcional)</label><input type="date" class="pp-in" id="fdEmi" value="${esc(F.emitido)}"></div></div>`}
+    <div class="campo"><span class="rot">${ehSeg ? 'Dados da apólice' : 'Informações'} · ${svI(IC_DOC.cad, 12)} = número escondido</span><div id="fdInfo">${F.info.map((x, i) => `<div class="if-row"><input type="text" data-ir="${i}" maxlength="40" value="${esc(x.r)}" placeholder="Ex.: Validade" aria-label="Nome da informação ${i + 1}"><input type="${x.s ? 'password' : 'text'}" data-iv2="${i}" maxlength="120" value="${esc(x.v)}" placeholder="Valor" aria-label="Valor ${i + 1}" autocomplete="off"><button type="button" class="tl-wa" data-is="${i}" aria-pressed="${!!x.s}" aria-label="Escondido (CPF, registro…)">${svI(IC_DOC.cad, 16)}</button><button type="button" class="tl-x" data-ix="${i}" aria-label="Tirar a informação ${i + 1}">${svI(IC_DOC.x, 16)}</button></div>`).join('')}</div>
+      <button type="button" class="btn sec" id="fdAddInfo" style="min-height:40px">+ Informação</button></div>
+    <span class="mini" id="fdErro" role="alert" style="color:var(--neg);font-weight:700"></span>
+    <button type="button" class="btn pri" id="fdSalvar">${d ? 'Salvar alterações' : ehSeg ? 'Salvar seguro' : 'Salvar documento'}</button>
+    ${d ? `<button type="button" class="btn neg" id="fdExcluir">${ehSeg ? 'Excluir seguro' : 'Excluir documento'}</button>` : ''}
+    <button type="button" class="btn" id="fdCanc" style="color:var(--muted);min-height:36px">Cancelar</button></div>`;
+  const f = abrirFolha(`<div class="folha-cab"><h3 class="dc-h">${d ? 'Editar' : ehSeg ? 'Novo seguro' : 'Novo documento'}${d ? `<small>${esc(d.nome)}</small>` : ''}</h3></div>${corpo()}`);
+  const lerCampos = () => {
+    const v = id => { const e = f.querySelector('#' + id); return e ? e.value : ''; };
+    F.nome = v('fdNome'); F.resumo = v('fdRes');
+    if (ehSeg) { F.seg.seguradora = v('fdSgd'); F.seg.ini = v('fdIni'); F.seg.fim = v('fdFim'); F.seg.uso = v('fdUso'); F.cobTxt = v('fdCob'); }
+    else { F.vence = v('fdVen'); F.emitido = v('fdEmi'); }
+    f.querySelectorAll('[data-ir]').forEach(e => { F.info[+e.dataset.ir].r = e.value; });
+    f.querySelectorAll('[data-iv2]').forEach(e => { F.info[+e.dataset.iv2].v = e.value; });
+    f.querySelectorAll('[data-tr]').forEach(e => { F.seg.tels[+e.dataset.tr].r = e.value; });
+    f.querySelectorAll('[data-tn]').forEach(e => { F.seg.tels[+e.dataset.tn].n = e.value; });
+  };
+  const refaz = foco => { lerCampos(); const y = f.querySelector('.folha-corpo').scrollTop; f.querySelector('.folha-corpo').outerHTML = corpo(); f.querySelector('.folha-corpo').scrollTop = y; ligar(); if (foco) { const e = f.querySelector(foco); if (e) e.focus(); } };
+  const ligar = () => {
+    f.querySelectorAll('[data-tipo]').forEach(b => b.onclick = () => { F.tipo = b.dataset.tipo; refaz(); });
+    f.querySelectorAll('[data-tw]').forEach(b => b.onclick = () => { const t = F.seg.tels[+b.dataset.tw]; t.wa = t.wa ? 0 : 1; b.setAttribute('aria-pressed', String(!!t.wa)); });
+    f.querySelectorAll('[data-tx]').forEach(b => b.onclick = () => { lerCampos(); F.seg.tels.splice(+b.dataset.tx, 1); refaz(); });
+    f.querySelectorAll('[data-is]').forEach(b => b.onclick = () => { lerCampos(); const x = F.info[+b.dataset.is]; x.s = x.s ? 0 : 1; refaz(); });
+    f.querySelectorAll('[data-ix]').forEach(b => b.onclick = () => { lerCampos(); F.info.splice(+b.dataset.ix, 1); refaz(); });
+    const at = f.querySelector('#fdAddTel'); if (at) at.onclick = () => { lerCampos(); F.seg.tels.push({ r: '', n: '', wa: 0 }); refaz(`[data-tr="${F.seg.tels.length - 1}"]`); };
+    f.querySelector('#fdAddInfo').onclick = () => { lerCampos(); F.info.push({ r: '', v: '', s: 0 }); refaz(`[data-ir="${F.info.length - 1}"]`); };
+    f.querySelector('#fdCanc').onclick = () => d ? (d.pasta === 'pes' ? detalheDoc(d) : fecharFolha()) : fecharFolha();
+    f.querySelector('#fdSalvar').onclick = salvarF;
+    const ex = f.querySelector('#fdExcluir');
+    if (ex) ex.onclick = async () => {
+      if (!ex.dataset.c) { ex.dataset.c = 1; ex.textContent = 'Toque de novo para excluir'; return; }
+      if (!podeAlterarDocs()) return;
+      ex.disabled = true; ex.textContent = 'Excluindo…';
+      try { await api('doc_excluir', { id: d.id, versao: d.versao }); DC.lista = DC.lista.filter(x => x.id !== d.id); await BD.set('docs', DC.lista); await limparArqsOrfaos(); DC.seg = null; fecharFolha(true); tela(); aviso(ehSeg ? 'Seguro excluído' : 'Documento excluído'); }
+      catch (e) { ex.disabled = false; ex.textContent = ehSeg ? 'Excluir seguro' : 'Excluir documento'; await trataErroDoc(e); }
+    };
+  };
+  const salvarF = async () => {
+    lerCampos();
+    const er = m => { f.querySelector('#fdErro').textContent = m; };
+    if (!F.nome.trim()) return er(ehSeg ? 'Informe o nome do seguro.' : 'Informe o nome do documento.');
+    if (F.info.some(x => !x.r.trim() && x.v.trim())) return er('Toda informação precisa de um nome (ex.: "Validade").');
+    if (ehSeg) {
+      if (F.seg.tels.some(t => (t.r.trim() || t.n.trim()) && !/\d{3}/.test(t.n))) return er('Confira os números de telefone.');
+      if (F.seg.ini && F.seg.fim && F.seg.fim < F.seg.ini) return er('O vencimento precisa ser depois do início.');
+    }
+    if (!podeAlterarDocs()) return;
+    const b = f.querySelector('#fdSalvar'), t = b.textContent; b.disabled = true; b.textContent = 'Salvando…'; er('');
+    const dados = { id: F.id || '', versao: F.versao, pasta, tipo: F.tipo, nome: F.nome.trim(), resumo: F.resumo.trim(), vence: F.vence || '', emitido: F.emitido || '',
+      info: F.info.filter(x => x.r.trim() || x.v.trim()).map(x => ({ r: x.r.trim(), v: x.v.trim(), s: x.s ? 1 : 0 })) };
+    if (ehSeg) dados.seg = { seguradora: F.seg.seguradora.trim(), ini: F.seg.ini, fim: F.seg.fim, uso: F.seg.uso.trim(), tels: F.seg.tels.filter(x => x.r.trim() || x.n.trim()).map(x => ({ r: x.r.trim(), n: x.n.trim(), wa: x.wa ? 1 : 0 })), cob: F.cobTxt.split('\n').map(x => x.trim()).filter(Boolean) };
+    try {
+      const r = await api('doc_salvar', dados); await docAtualizado(r.doc);
+      aviso(d ? 'Alterações salvas' : ehSeg ? 'Seguro salvo' : 'Documento salvo');
+      if (ehSeg) { DC.pasta = 'seg'; DC.seg = r.doc.id; fecharFolha(true); tela(); $('#corpo').scrollTop = 0; }
+      else { DC.pasta = 'pes'; if (ST.aba === 'docs') telaDocsNoLugar(); detalheDoc(r.doc); }
+    } catch (e) { b.disabled = false; b.textContent = t; if (e.rede || e.login || e.conflito) await trataErroDoc(e); else er(e.message); }
+  };
+  ligar();
+}
+
+/* ---------- Investimentos (em breve) ---------- */
+function telaInv() {
+  $('#corpo').innerHTML = `<div class="inv"><div class="inv-ic">${svI(IC_MAIS.inv, 30)}</div><b>Investimentos e consórcios</b><span>Em breve: aplicações, consórcios e o quanto cada um rende, num lugar só.</span></div>`;
+}
+
 /* ---------- listas de escolha (folha que sobe de baixo) ---------- */
 let folhaFim = null;
 function abrirFolha(html) {
@@ -2013,7 +2462,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { if (ST.fila.length && ST.online && !enviando) enviarFila(); }, 30000);
 
 (async function iniciar() {
-  const [sessao, dados, fila, recusados, rascunho, dre, drefiltro, drecache] = await Promise.all(['sessao', 'dados', 'fila', 'recusados', 'rascunho', 'dre', 'drefiltro', 'drecache'].map(k => BD.get(k)));
+  const [sessao, dados, fila, recusados, rascunho, dre, drefiltro, drecache, docs, docoff] = await Promise.all(['sessao', 'dados', 'fila', 'recusados', 'rascunho', 'dre', 'drefiltro', 'drecache', 'docs', 'docoff'].map(k => BD.get(k)));
+  DC.lista = Array.isArray(docs) ? docs : null; DC.off = docoff && typeof docoff === 'object' ? docoff : {};
   if (drecache && typeof drecache === 'object') Object.keys(drecache).forEach(k => { if (drecache[k] && drecache[k].per === k) DREC[k] = drecache[k]; });
   ST.sessao = sessao || null; ST.dados = dados || null; ST.dre = dre || null; ST.drefiltro = drefiltro || null; ST.fila = fila || []; ST.recusados = recusados || []; R = rascunho || null;
   ST.fila.forEach(o => { if (o.tentou === undefined) o.tentou = false; });
